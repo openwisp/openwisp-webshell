@@ -24,7 +24,6 @@ from openwisp_utils.tests import SeleniumTestMixin
 @tag("selenium_tests")
 class TestWebShell(CreateDeviceMixin, SeleniumTestMixin, StaticLiveServerTestCase):
     browser = "chrome"
-    retry_max = 1
 
     def setUp(self):
         self._create_admin(username=self.admin_username, password=self.admin_password)
