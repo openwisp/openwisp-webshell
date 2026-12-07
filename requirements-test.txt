@@ -1,6 +1,8 @@
 openwisp-utils[qa,channels-test] @ https://github.com/openwisp/openwisp-utils/archive/refs/heads/1.4.tar.gz
 django-redis~=7.0.0
 build>=1.2,<2
+# Packaging tests disable build isolation and need the backend installed locally.
+setuptools>=64
 twine>=6,<7
 aiohttp>=3.14.1,<4
 selenium>=4.54,<5
