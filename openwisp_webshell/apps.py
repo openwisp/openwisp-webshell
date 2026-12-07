@@ -1,0 +1,11 @@
+"""Register the Web Shell module with Django."""
+
+from django.apps import AppConfig
+from django.utils.translation import gettext_lazy as _
+
+
+class WebshellConfig(AppConfig):
+    name = "openwisp_webshell"
+    label = "webshell"
+    verbose_name = _("Web Shell")
+    default_auto_field = "django.db.models.AutoField"

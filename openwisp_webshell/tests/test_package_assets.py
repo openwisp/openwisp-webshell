@@ -1,0 +1,274 @@
+"""Verify distributions contain the assets prepared for the current release."""
+
+import io
+import json
+import os
+import runpy
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from zipfile import ZipFile
+
+
+class PackageAssetsTest(unittest.TestCase):
+    def test_rejects_wheel_with_stale_terminal_library(self):
+        check = (
+            Path(__file__).resolve().parents[2]
+            / "tests/package/check_package_assets.py"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            vendor = root / "openwisp_webshell/static/webshell/vendor"
+            vendor.mkdir(parents=True)
+            dist = root / "dist"
+            dist.mkdir()
+            with (
+                tarfile.open(dist / "package.tar.gz", "w:gz") as source,
+                ZipFile(dist / "package.whl", "w") as wheel,
+            ):
+                for name in (
+                    "xterm/lib/xterm.js",
+                    "xterm/css/xterm.css",
+                    "xterm/LICENSE",
+                    "addon-fit/lib/addon-fit.js",
+                    "addon-fit/LICENSE",
+                ):
+                    content = f"current {name}".encode()
+                    destination = vendor / name
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_bytes(content)
+                    relative = f"openwisp_webshell/static/webshell/vendor/{name}"
+                    info = tarfile.TarInfo(f"package-1.0/{relative}")
+                    info.size = len(content)
+                    source.addfile(info, io.BytesIO(content))
+                    wheel.writestr(
+                        relative, b"stale" if name == "xterm/lib/xterm.js" else content
+                    )
+            shutil.copyfile(Path("package.json"), root / "package.json")
+            previous = Path.cwd()
+            try:
+                os.chdir(root)
+                with self.assertRaisesRegex(SystemExit, "xterm.js"):
+                    runpy.run_path(str(check))
+            finally:
+                os.chdir(previous)
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.package = self.root / "openwisp_webshell"
+        self.package.mkdir()
+        for name in (
+            "setup.py",
+            "MANIFEST.in",
+            "README.rst",
+            "LICENSE",
+            "CHANGES.rst",
+            "package.json",
+            "yarn.lock",
+            "scripts/prepare-assets.cjs",
+            "openwisp_webshell/__init__.py",
+        ):
+            destination = self.root / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(name, destination)
+
+    def test_clean_checkout_refuses_distributions_without_assets(self):
+        with self.subTest("source distribution reports missing dependencies"):
+            result = subprocess.run(
+                [sys.executable, "-m", "build", "--no-isolation", "--sdist"],
+                cwd=self.root,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("yarn prepare-assets", result.stdout + result.stderr)
+
+        with self.subTest("direct wheel reports missing dependencies"):
+            result = subprocess.run(
+                [sys.executable, "-m", "build", "--no-isolation", "--wheel"],
+                cwd=self.root,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("yarn prepare-assets", result.stdout + result.stderr)
+
+    def test_prepared_sdist_builds_discoverable_wheel_without_node_modules(self):
+        # Distinct fixture bytes prove preparation and both builds use Yarn's files.
+        installed = self.root / "node_modules"
+        for name in (
+            "@xterm/xterm/lib/xterm.js",
+            "@xterm/xterm/css/xterm.css",
+            "@xterm/xterm/LICENSE",
+            "@xterm/addon-fit/lib/addon-fit.js",
+            "@xterm/addon-fit/LICENSE",
+            "@xterm/addon-search/lib/addon-search.js",
+            "@xterm/addon-search/LICENSE",
+        ):
+            destination = installed / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(f"installed dependency: {name}")
+        preparation = subprocess.run(
+            ["node", "scripts/prepare-assets.cjs"],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(preparation.returncode, 0, preparation.stderr)
+        # Earlier builds may have cached the development files in SOURCES.txt.
+        previous_sources = self.root / "openwisp_webshell.egg-info/SOURCES.txt"
+        previous_sources.parent.mkdir()
+        previous_sources.write_text("scripts/prepare-assets.cjs\nyarn.lock\n")
+        build = subprocess.run(
+            [sys.executable, "-m", "build", "--no-isolation"],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
+        check = (
+            Path(__file__).resolve().parents[2]
+            / "tests/package/check_package_assets.py"
+        )
+        inspection = subprocess.run(
+            [sys.executable, str(check)],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(
+            inspection.returncode, 0, inspection.stdout + inspection.stderr
+        )
+        wheel = next((self.root / "dist").glob("*.whl"))
+        # Installing only the wheel catches accidental discovery from the checkout.
+        installation = self.root / "installed"
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "install",
+                "--no-deps",
+                "--no-index",
+                "--target",
+                str(installation),
+                str(wheel),
+            ],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        discovery = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                textwrap.dedent("""
+                    import sys
+                    from pathlib import Path
+
+                    sys.path.insert(0, sys.argv[1])
+                    from django.conf import settings
+                    settings.configure(INSTALLED_APPS=['openwisp_webshell'])
+                    import django
+                    django.setup()
+                    from django.contrib.staticfiles.finders import AppDirectoriesFinder
+
+                    asset = AppDirectoriesFinder().find(
+                        'webshell/vendor/xterm/lib/xterm.js'
+                    )
+                    assert asset, 'Installed wheel is missing the terminal library'
+                    assert Path(asset).read_text() == (
+                        'installed dependency: @xterm/xterm/lib/xterm.js'
+                    ), 'Installed wheel contains stale terminal bytes'
+                    """),
+                str(installation),
+            ],
+            cwd=self.root / "dist",
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(discovery.returncode, 0, discovery.stdout + discovery.stderr)
+        with tarfile.open(next((self.root / "dist").glob("*.tar.gz"))) as archive:
+            source_files = {
+                name.split("/", 1)[1] for name in archive.getnames() if "/" in name
+            }
+            self.assertEqual(
+                any(name.startswith("node_modules/") for name in source_files), False
+            )
+            self.assertNotIn("scripts/prepare-assets.cjs", source_files)
+            self.assertNotIn("yarn.lock", source_files)
+            self.assertIn("package.json", source_files)
+        with ZipFile(wheel) as archive:
+            wheel_files = archive.namelist()
+            self.assertNotIn("scripts/prepare-assets.cjs", wheel_files)
+            self.assertNotIn("yarn.lock", wheel_files)
+
+    def test_editable_install_does_not_require_staged_assets(self):
+        installation = self.root / "editable"
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "install",
+                "--no-deps",
+                "--no-index",
+                "--no-build-isolation",
+                "--target",
+                str(installation),
+                "--editable",
+                str(self.root),
+            ],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.package / "static/webshell/vendor").exists(), False)
+
+    def test_build_rejects_assets_from_before_dependency_update(self):
+        # Every asset exists, but the installed terminal now has different bytes.
+        assets = json.loads((self.root / "package.json").read_text())["staticAssets"]
+        for destination, source in assets.items():
+            prepared = self.package / "static/webshell/vendor" / destination
+            prepared.parent.mkdir(parents=True, exist_ok=True)
+            prepared.write_text("previous release")
+            installed = self.root / "node_modules" / source
+            installed.parent.mkdir(parents=True, exist_ok=True)
+            installed.write_text("updated dependency")
+        result = subprocess.run(
+            [sys.executable, "-m", "build", "--no-isolation", "--wheel"],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("yarn prepare-assets", result.stdout + result.stderr)
+
+    def test_asset_preparation_copies_each_library_and_license(self):
+        assets = json.loads((self.root / "package.json").read_text())["staticAssets"]
+        for destination, source in assets.items():
+            installed = self.root / "node_modules" / source
+            installed.parent.mkdir(parents=True, exist_ok=True)
+            installed.write_text(f"installed dependency: {source}")
+        result = subprocess.run(
+            ["node", "scripts/prepare-assets.cjs"],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for destination, source in assets.items():
+            prepared = self.package / "static/webshell/vendor" / destination
+            self.assertEqual(
+                prepared.read_bytes(),
+                (self.root / "node_modules" / source).read_bytes(),
+            )

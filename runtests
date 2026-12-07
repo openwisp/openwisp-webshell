@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Run the Django suite under coverage and produce the report used by CI.
+set -euo pipefail
+coverage erase
+coverage run --parallel-mode runtests.py --no-input --exclude-tag=selenium_tests "$@"
+coverage combine
+coverage report
+coverage xml

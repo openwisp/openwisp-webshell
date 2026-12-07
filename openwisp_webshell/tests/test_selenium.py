@@ -1,0 +1,709 @@
+"""Exercise Web Shell controls in the OpenWISP admin using a browser."""
+
+import os
+from tempfile import TemporaryDirectory
+from unittest import skipUnless
+from unittest.mock import patch
+
+from channels.testing import ChannelsLiveServerTestCase
+from django.contrib.staticfiles.testing import StaticLiveServerTestCase
+from django.test import tag
+from django.urls import reverse
+from selenium.webdriver.common.action_chains import ActionChains
+from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import Select, WebDriverWait
+
+from openwisp_controller.config.tests.utils import CreateDeviceMixin
+from openwisp_controller.connection import settings as connection_settings
+from openwisp_controller.connection.models import Credentials, DeviceConnection
+from openwisp_utils.tests import SeleniumTestMixin
+
+
+@tag("selenium_tests")
+class TestWebShell(CreateDeviceMixin, SeleniumTestMixin, StaticLiveServerTestCase):
+    browser = "chrome"
+    retry_max = 1
+
+    def setUp(self):
+        self._create_admin(username=self.admin_username, password=self.admin_password)
+        self.device = self._create_device(organization=self._get_org())
+        self.login()
+        self.open(reverse("admin:config_device_change", args=[self.device.pk]))
+        original_window = self.web_driver.current_window_handle
+        self.addCleanup(self._close_shell, original_window)
+        self.find_element(
+            By.CSS_SELECTOR,
+            'form[action*="/config/device/"][action$="/webshell/"] button',
+        ).click()
+        WebDriverWait(self.web_driver, 5).until(EC.number_of_windows_to_be(2))
+        shell_window = next(
+            handle
+            for handle in self.web_driver.window_handles
+            if handle != original_window
+        )
+        self.web_driver.switch_to.window(shell_window)
+        self.wait_for_presence(By.CSS_SELECTOR, "#terminal .xterm")
+
+    def _close_shell(self, original_window):
+        for handle in self.web_driver.window_handles:
+            if handle != original_window:
+                self.web_driver.switch_to.window(handle)
+                self.web_driver.close()
+        self.web_driver.switch_to.window(original_window)
+
+    def test_bookmarked_page_waits_for_an_explicit_start(self):
+        open_windows = set(self.web_driver.window_handles)
+        bookmarked_url = reverse("webshell:open_terminal", args=[self.device.pk])
+        self.web_driver.execute_script(
+            "window.open(arguments[0], '_blank');", bookmarked_url
+        )
+        WebDriverWait(self.web_driver, 5).until(EC.number_of_windows_to_be(3))
+        bookmark_window = next(
+            handle
+            for handle in self.web_driver.window_handles
+            if handle not in open_windows
+        )
+        self.web_driver.switch_to.window(bookmark_window)
+        WebDriverWait(self.web_driver, 5).until(
+            lambda driver: driver.find_element(By.ID, "connection-state").text
+            == "Not connected"
+        )
+        self.assertEqual(self.find_element(By.ID, "relaunch").text, "Start session")
+
+    def test_connection_failure_offers_a_new_session(self):
+        state = self.find_element(By.ID, "connection-state")
+        WebDriverWait(self.web_driver, 5).until(
+            lambda driver: state.text == "Connection failed"
+        )
+        self.assertEqual(self.find_element(By.ID, "relaunch").text, "Retry")
+        self.assertEqual(
+            self.find_element(By.ID, "terminal-placeholder").is_displayed(), True
+        )
+
+    def test_search_finds_terminal_output_and_closes_with_escape(self):
+        self.web_driver.execute_async_script(
+            "const done = arguments[0]; terminal.write('OpenWrt router\\r\\nOpenWrt device', done);"
+        )
+        self.find_element(By.ID, "search-toggle").click()
+        search = self.find_element(By.ID, "search-input")
+        search.send_keys("missing")
+        self.assertEqual(self.find_element(By.ID, "search-result").text, "No matches")
+        search.clear()
+        search.send_keys("OpenWrt")
+        WebDriverWait(self.web_driver, 5).until(
+            lambda driver: driver.find_element(By.ID, "search-result").text == "1 of 2"
+        )
+        self.find_element(By.ID, "search-next").click()
+        WebDriverWait(self.web_driver, 5).until(
+            lambda driver: driver.find_element(By.ID, "search-result").text == "2 of 2"
+        )
+        search.send_keys(Keys.ESCAPE)
+        self.assertEqual(
+            self.web_driver.find_element(By.ID, "search-panel").is_displayed(), False
+        )
+
+    def test_settings_change_terminal_appearance(self):
+        self.find_element(By.ID, "settings-toggle").click()
+        self.find_element(By.CSS_SELECTOR, '#font-size label:has([value="18"])').click()
+        self.find_element(
+            By.CSS_SELECTOR, '#cursor-style label:has([value="bar"])'
+        ).click()
+        Select(self.find_element(By.ID, "color-scheme")).select_by_value("light")
+        self.assertEqual(
+            self.web_driver.execute_script(
+                "return [terminal.options.fontSize, terminal.options.cursorStyle, "
+                "getComputedStyle(document.querySelector('#terminal')).backgroundColor];"
+            ),
+            [18, "bar", "rgb(255, 255, 255)"],
+        )
+        self.find_element(By.ID, "settings-reset").click()
+        self.assertEqual(
+            self.web_driver.execute_script(
+                "return [terminal.options.fontSize, terminal.options.cursorStyle, "
+                "document.getElementById('color-scheme').value];"
+            ),
+            [14, "block", "dark"],
+        )
+
+    def test_fullscreen_can_be_entered_and_exited(self):
+        toggle = self.find_element(By.ID, "fullscreen-toggle")
+        toggle.click()
+        WebDriverWait(self.web_driver, 5).until(
+            lambda driver: driver.execute_script("return !!document.fullscreenElement")
+        )
+        self.assertEqual(toggle.get_attribute("aria-pressed"), "true")
+        self.assertEqual(
+            self.find_element(By.ID, "fullscreen-label").is_displayed(), True
+        )
+        toggle.click()
+        WebDriverWait(self.web_driver, 5).until(
+            lambda driver: not driver.execute_script(
+                "return !!document.fullscreenElement"
+            )
+        )
+        self.assertEqual(toggle.get_attribute("aria-pressed"), "false")
+
+    def test_disconnect_confirmation_can_be_cancelled_or_confirmed(self):
+        WebDriverWait(self.web_driver, 5).until(
+            lambda driver: driver.find_element(By.ID, "connection-state").text
+            == "Connection failed"
+        )
+        # The WSGI live server has no WebSocket endpoint; simulate its ready event.
+        self.web_driver.execute_async_script(
+            "const done = arguments[0]; hasOutput = true; "
+            "terminal.write('Output before disconnect', () => { show('ready', 'Connected'); done(); });"
+        )
+        self.find_element(By.ID, "disconnect").click()
+        dialog = self.find_element(By.ID, "disconnect-dialog")
+        self.assertEqual(dialog.get_attribute("open"), "true")
+        confirm = self.find_element(By.ID, "disconnect-confirm")
+        self.assertIn("danger-btn", confirm.get_attribute("class").split())
+        self.assertNotEqual(
+            confirm.value_of_css_property("background-color"),
+            self.find_element(By.ID, "disconnect-cancel").value_of_css_property(
+                "background-color"
+            ),
+        )
+        self.find_element(By.ID, "disconnect-cancel").click()
+        self.assertEqual(dialog.is_displayed(), False)
+        self.assertEqual(self.find_element(By.ID, "connection-state").text, "Connected")
+        self.find_element(By.ID, "disconnect").click()
+        self.find_element(By.ID, "disconnect-confirm").click()
+        self.assertEqual(dialog.is_displayed(), False)
+        self.assertEqual(
+            self.find_element(By.ID, "connection-state").text, "Disconnecting"
+        )
+        self.assertEqual(
+            self.find_element(By.ID, "terminal-placeholder").is_displayed(), True
+        )
+        self.assertEqual(
+            self.web_driver.execute_script(
+                "return document.getElementById('terminal').inert"
+            ),
+            True,
+        )
+        self.web_driver.execute_script('show("ended", "SSH session closed")')
+        self.assertEqual(
+            self.find_element(By.ID, "placeholder-message").text,
+            "Session disconnected. Start a new session to reconnect.",
+        )
+
+    def test_disconnect_dialog_escape_returns_focus_without_disconnecting(self):
+        WebDriverWait(self.web_driver, 5).until(
+            lambda driver: driver.find_element(By.ID, "connection-state").text
+            == "Connection failed"
+        )
+        self.web_driver.execute_script("show('ready', 'Connected')")
+        disconnect = self.find_element(By.ID, "disconnect")
+        disconnect.click()
+        dialog = self.find_element(By.ID, "disconnect-dialog")
+        self.assertEqual(dialog.get_attribute("open"), "true")
+        self.web_driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+        self.assertEqual(dialog.is_displayed(), False)
+        self.assertEqual(self.find_element(By.ID, "connection-state").text, "Connected")
+        self.assertEqual(self.web_driver.switch_to.active_element, disconnect)
+
+    def test_slow_connection_remains_cancellable(self):
+        WebDriverWait(self.web_driver, 5).until(
+            lambda driver: driver.find_element(By.ID, "connection-state").text
+            == "Connection failed"
+        )
+        # The WSGI test server cannot hold a WebSocket open while SSH connects.
+        self.web_driver.execute_script("""
+            const originalWebSocket = window.WebSocket;
+            window.WebSocket = class {
+                close() {}
+            };
+            try {
+                start();
+            } finally {
+                window.WebSocket = originalWebSocket;
+            }
+            """)
+        WebDriverWait(self.web_driver, 15).until(
+            lambda driver: driver.find_element(By.ID, "connection-state").text
+            == "Slow connection"
+        )
+        self.assertEqual(
+            self.find_element(By.ID, "status").text,
+            f"Connection is taking longer than expected. Still attempting to reach "
+            f"{self.device.name}. You can cancel and try again.",
+        )
+        self.find_element(By.ID, "disconnect").click()
+        self.assertEqual(
+            self.find_element(By.ID, "connection-state").text, "Session ended"
+        )
+        self.assertEqual(
+            self.find_element(By.ID, "status").text,
+            "Connection cancelled. Start a new session to try again.",
+        )
+
+    def test_search_reports_a_lower_bound_when_highlight_limit_is_reached(self):
+        self.web_driver.execute_async_script(
+            "const done = arguments[0]; terminal.write('matchword\\r\\n'.repeat(1001), done);"
+        )
+        self.find_element(By.ID, "search-toggle").click()
+        self.find_element(By.ID, "search-input").send_keys("matchword")
+        WebDriverWait(self.web_driver, 10).until(
+            lambda driver: "of at least 1000"
+            in driver.find_element(By.ID, "search-result").text
+        )
+
+    def test_search_bar_overlays_the_terminal_without_changing_its_size(self):
+        terminal = self.find_element(By.ID, "terminal")
+        original_bounds = terminal.rect
+        self.find_element(By.ID, "search-toggle").click()
+        panel = self.find_element(By.ID, "search-panel")
+        panel_bounds = panel.rect
+        self.assertEqual(terminal.rect, original_bounds)
+        self.assertGreaterEqual(panel_bounds["x"], original_bounds["x"])
+        self.assertGreaterEqual(panel_bounds["y"], original_bounds["y"])
+        self.assertLessEqual(
+            panel_bounds["x"] + panel_bounds["width"],
+            original_bounds["x"] + original_bounds["width"],
+        )
+        self.assertEqual(
+            self.find_element(By.ID, "search-previous").accessible_name,
+            "Previous match",
+        )
+        self.assertEqual(
+            self.find_element(By.ID, "search-next").accessible_name, "Next match"
+        )
+        self.assertEqual(
+            self.find_element(By.ID, "search-close").accessible_name, "Close search"
+        )
+
+    def test_search_icon_hover_and_pressed_states_use_theme_colors(self):
+        toggle = self.find_element(By.ID, "search-toggle")
+        default_color = toggle.value_of_css_property("color")
+        ActionChains(self.web_driver).move_to_element(toggle).perform()
+        self.assertNotEqual(toggle.value_of_css_property("color"), default_color)
+        toggle.click()
+        self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
+        next_button = self.find_element(By.ID, "search-next")
+        ActionChains(self.web_driver).move_to_element(next_button).perform()
+        hovered = next_button.value_of_css_property("color")
+        ActionChains(self.web_driver).click_and_hold(next_button).perform()
+        self.assertNotEqual(next_button.value_of_css_property("color"), hovered)
+        ActionChains(self.web_driver).release().perform()
+
+    def test_search_controls_fit_on_a_narrow_screen(self):
+        original_size = self.web_driver.get_window_size()
+        self.addCleanup(
+            self.web_driver.set_window_size,
+            original_size["width"],
+            original_size["height"],
+        )
+        self.web_driver.set_window_size(375, 800)
+        self.find_element(By.ID, "search-toggle").click()
+        search = self.find_element(By.ID, "search-input")
+        search.send_keys("missing")
+        self.assertEqual(self.find_element(By.ID, "search-result").text, "No matches")
+        panel_bounds = self.find_element(By.ID, "search-panel").rect
+        close = self.find_element(By.ID, "search-close")
+        close_bounds = close.rect
+        self.assertLessEqual(
+            close_bounds["x"] + close_bounds["width"],
+            panel_bounds["x"] + panel_bounds["width"],
+        )
+        close.click()
+        self.assertEqual(
+            self.web_driver.find_element(By.ID, "search-panel").is_displayed(), False
+        )
+
+    def test_settings_panel_fits_on_a_narrow_screen(self):
+        original_size = self.web_driver.get_window_size()
+        self.addCleanup(
+            self.web_driver.set_window_size,
+            original_size["width"],
+            original_size["height"],
+        )
+        self.web_driver.set_window_size(375, 800)
+        self.find_element(By.ID, "settings-toggle").click()
+        panel = self.find_element(By.ID, "settings-panel")
+        panel_bounds = panel.rect
+        viewport_width = self.web_driver.execute_script("return window.innerWidth")
+        self.assertGreaterEqual(panel_bounds["x"], 0)
+        self.assertLessEqual(panel_bounds["x"] + panel_bounds["width"], viewport_width)
+
+    def test_failed_connection_uses_admin_error_notice(self):
+        state = self.find_element(By.ID, "connection-state")
+        WebDriverWait(self.web_driver, 5).until(
+            lambda driver: state.text == "Connection failed"
+        )
+        status = self.find_element(By.ID, "status")
+        self.assertIn("error", status.get_attribute("class").split())
+        self.assertIn("Start a new session", status.text)
+        self.assertIn("icon-no.svg", status.value_of_css_property("background-image"))
+
+    def test_settings_panel_position_at_intermediate_widths(self):
+        original_size = self.web_driver.get_window_size()
+        self.addCleanup(
+            self.web_driver.set_window_size,
+            original_size["width"],
+            original_size["height"],
+        )
+        self.find_element(By.ID, "settings-toggle").click()
+
+        with self.subTest(width=616):
+            self.web_driver.set_window_size(616, 800)
+            panel = self.find_element(By.ID, "settings-panel").rect
+            toggle = self.find_element(By.ID, "settings-toggle").rect
+            self.assertGreaterEqual(panel["x"], 0)
+            self.assertLessEqual(panel["x"] + panel["width"], 616)
+            self.assertAlmostEqual(panel["y"] - toggle["y"] - toggle["height"], 8)
+
+        with self.subTest(width=676):
+            self.web_driver.set_window_size(676, 800)
+            panel = self.find_element(By.ID, "settings-panel").rect
+            toggle = self.find_element(By.ID, "settings-toggle").rect
+            self.assertGreaterEqual(panel["x"], 0)
+            self.assertLessEqual(panel["x"] + panel["width"], 676)
+            self.assertAlmostEqual(panel["y"] - toggle["y"] - toggle["height"], 8)
+
+        with self.subTest(width=375):
+            self.web_driver.set_window_size(375, 800)
+            panel = self.find_element(By.ID, "settings-panel").rect
+            toggle = self.find_element(By.ID, "settings-toggle").rect
+            self.assertGreaterEqual(panel["x"], 0)
+            self.assertLessEqual(panel["x"] + panel["width"], 375)
+            self.assertAlmostEqual(panel["y"] - toggle["y"] - toggle["height"], 8)
+
+    def test_open_settings_button_is_not_highlighted_after_clicking_outside(self):
+        toggle = self.find_element(By.ID, "settings-toggle")
+        default_color = toggle.value_of_css_property("color")
+        default_background = toggle.value_of_css_property("background-color")
+        toggle.click()
+        ActionChains(self.web_driver).move_to_element(
+            self.find_element(By.CSS_SELECTOR, ".webshell-heading h1")
+        ).click().perform()
+        self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
+        self.assertEqual(toggle.value_of_css_property("color"), default_color)
+        self.assertEqual(
+            toggle.value_of_css_property("background-color"), default_background
+        )
+
+    def test_fullscreen_button_is_not_highlighted_after_clicking_outside(self):
+        toggle = self.find_element(By.ID, "fullscreen-toggle")
+        default_color = toggle.value_of_css_property("color")
+        default_background = toggle.value_of_css_property("background-color")
+        toggle.click()
+        WebDriverWait(self.web_driver, 5).until(
+            lambda driver: driver.execute_script("return !!document.fullscreenElement")
+        )
+        ActionChains(self.web_driver).move_to_element(
+            self.find_element(By.CSS_SELECTOR, ".webshell-heading h1")
+        ).click().perform()
+        self.assertEqual(toggle.get_attribute("aria-pressed"), "true")
+        self.assertEqual(toggle.value_of_css_property("color"), default_color)
+        self.assertEqual(
+            toggle.value_of_css_property("background-color"), default_background
+        )
+        self.web_driver.execute_script("return document.exitFullscreen()")
+
+    def test_open_search_button_is_not_highlighted_after_clicking_outside(self):
+        toggle = self.find_element(By.ID, "search-toggle")
+        default_color = toggle.value_of_css_property("color")
+        default_background = toggle.value_of_css_property("background-color")
+        toggle.click()
+        ActionChains(self.web_driver).move_to_element(
+            self.find_element(By.CSS_SELECTOR, ".webshell-heading h1")
+        ).click().perform()
+        self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
+        self.assertEqual(toggle.value_of_css_property("color"), default_color)
+        self.assertEqual(
+            toggle.value_of_css_property("background-color"), default_background
+        )
+
+    def _start_controlled_socket(self):
+        WebDriverWait(self.web_driver, 5).until(
+            lambda driver: driver.find_element(By.ID, "connection-state").text
+            == "Connection failed"
+        )
+        # The WSGI live server cannot serve WebSockets; keep xterm and the DOM real.
+        self.web_driver.execute_script("""
+            window.WebSocket = class {
+                static OPEN = 1;
+                constructor(url) {
+                    this.url = url;
+                    this.readyState = 1;
+                    this.bufferedAmount = 0;
+                    this.messages = [];
+                    window.testSocket = this;
+                }
+                send(message) { this.messages.push(JSON.parse(message)); }
+                close() { this.readyState = 3; this.closed = true; }
+            };
+            start();
+        """)
+
+    def test_controlled_socket_uses_device_and_disables_input_until_ready(self):
+        self._start_controlled_socket()
+        self.assertEqual(
+            self.web_driver.execute_script(
+                "return [testSocket.url, terminal.options.disableStdin]"
+            ),
+            [
+                f"ws://{self.live_server_url.split('://', 1)[1]}"
+                f"/ws/webshell/{self.device.pk}/",
+                True,
+            ],
+        )
+        self.web_driver.execute_script(
+            'testSocket.onmessage({data: JSON.stringify({status: "ready"})})'
+        )
+        self.assertEqual(
+            self.web_driver.execute_script("return terminal.options.disableStdin"),
+            False,
+        )
+        self.web_driver.execute_script(
+            'testSocket.onmessage({data: JSON.stringify({status: "closed"})})'
+        )
+        self.assertEqual(
+            self.web_driver.execute_script("return terminal.options.disableStdin"), True
+        )
+        self.assertEqual(self.find_element(By.ID, "relaunch").text, "Connect")
+
+    def test_oversized_unicode_paste_is_rejected_before_sending(self):
+        self._start_controlled_socket()
+        self.web_driver.execute_script(
+            'testSocket.onmessage({data: JSON.stringify({status: "ready"})});'
+            'terminal.paste("🙂".repeat(8193));'
+        )
+        self.assertEqual(
+            self.web_driver.execute_script(
+                'return testSocket.messages.filter(message => message.type === "input")'
+            ),
+            [],
+        )
+        self.assertEqual(
+            self.find_element(By.ID, "status").text,
+            "Input was not sent. Send a smaller paste or wait for the connection to catch up.",
+        )
+
+    def test_reconnecting_clears_terminal_and_preserves_appearance(self):
+        self._start_controlled_socket()
+        self.find_element(By.ID, "settings-toggle").click()
+        self.find_element(By.CSS_SELECTOR, '#font-size label:has([value="18"])').click()
+        self.web_driver.execute_async_script("""
+            const done = arguments[0];
+            testSocket.onmessage({data: JSON.stringify({status: "ready"})});
+            testSocket.onmessage({data: new TextEncoder().encode("old output").buffer});
+            terminal.write("", done);
+        """)
+        self.web_driver.execute_script(
+            'testSocket.onmessage({data: JSON.stringify({status: "closed"})})'
+        )
+        self.assertIn(
+            "Previous terminal output", self.find_element(By.ID, "status").text
+        )
+        self.web_driver.execute_script("window.previousTerminal = terminal")
+        self.find_element(By.ID, "relaunch").click()
+        self.assertEqual(
+            self.web_driver.execute_script(
+                "return [terminal === previousTerminal, terminal.options.fontSize, "
+                "terminal.buffer.active.getLine(0).translateToString(true)]"
+            ),
+            [False, 18, ""],
+        )
+
+    def test_interrupted_session_keeps_output_and_closes_confirmation(self):
+        self._start_controlled_socket()
+        self.web_driver.execute_async_script("""
+            const done = arguments[0];
+            testSocket.onmessage({data: JSON.stringify({status: "ready"})});
+            testSocket.onmessage({data: new TextEncoder().encode("device output").buffer});
+            terminal.write("", done);
+        """)
+        self.find_element(By.ID, "disconnect").click()
+        self.web_driver.execute_script(
+            'testSocket.onmessage({data: JSON.stringify({status: "error", reason: "device_lost"})})'
+        )
+        self.assertEqual(
+            self.web_driver.find_element(By.ID, "disconnect-dialog").is_displayed(),
+            False,
+        )
+        self.assertEqual(
+            self.find_element(By.ID, "connection-state").text, "Connection interrupted"
+        )
+        self.assertEqual(
+            self.web_driver.find_element(By.ID, "terminal-placeholder").is_displayed(),
+            False,
+        )
+        self.assertIn(
+            "Previous terminal output", self.find_element(By.ID, "status").text
+        )
+
+    def test_cancelled_confirmation_does_not_send_disconnect(self):
+        self._start_controlled_socket()
+        self.web_driver.execute_script(
+            'testSocket.onmessage({data: JSON.stringify({status: "ready"})})'
+        )
+        self.find_element(By.ID, "disconnect").click()
+        self.find_element(By.ID, "disconnect-cancel").click()
+        self.assertEqual(
+            self.web_driver.execute_script(
+                'return testSocket.messages.filter(message => message.type === "disconnect").length'
+            ),
+            0,
+        )
+        self.find_element(By.ID, "disconnect").click()
+        self.find_element(By.ID, "disconnect-confirm").click()
+        self.assertEqual(
+            self.web_driver.execute_script(
+                'return testSocket.messages.filter(message => message.type === "disconnect").length'
+            ),
+            1,
+        )
+
+    def test_terminal_resize_is_clamped_before_sending(self):
+        self._start_controlled_socket()
+        self.web_driver.execute_script("""
+            fit.proposeDimensions = () => ({cols: 720, rows: 240});
+            testSocket.onmessage({data: JSON.stringify({status: "ready"})});
+        """)
+        self.assertEqual(
+            self.web_driver.execute_script(
+                'return testSocket.messages.filter(message => message.type === "resize")'
+            ),
+            [{"type": "resize", "cols": 500, "rows": 200}],
+        )
+        self.assertEqual(
+            self.web_driver.execute_script("return [terminal.cols, terminal.rows]"),
+            [500, 200],
+        )
+
+    def test_ready_connection_cancels_slow_warning(self):
+        self._start_controlled_socket()
+        result = self.web_driver.execute_script("""
+            const originalSetTimeout = window.setTimeout;
+            const originalClearTimeout = window.clearTimeout;
+            let warning;
+            let cancelled = false;
+            window.setTimeout = (callback, delay) => {
+                warning = callback;
+                return 12345;
+            };
+            window.clearTimeout = timer => {
+                if (timer === 12345) cancelled = true;
+            };
+            try {
+                start();
+                testSocket.onmessage({data: JSON.stringify({status: "ready"})});
+                warning();
+                return [cancelled, document.getElementById("connection-state").textContent];
+            } finally {
+                window.setTimeout = originalSetTimeout;
+                window.clearTimeout = originalClearTimeout;
+            }
+        """)
+        self.assertEqual(result, [True, "Connected"])
+
+    def test_buffered_input_is_rejected_without_partial_delivery(self):
+        self._start_controlled_socket()
+        self.web_driver.execute_script("""
+            testSocket.onmessage({data: JSON.stringify({status: "ready"})});
+            testSocket.bufferedAmount = 65536;
+            terminal.paste("show version");
+        """)
+        self.assertEqual(
+            self.web_driver.execute_script(
+                'return testSocket.messages.filter(message => message.type === "input")'
+            ),
+            [],
+        )
+        self.assertEqual(
+            self.find_element(By.ID, "status").text,
+            "Input was not sent. Send a smaller paste or wait for the connection to catch up.",
+        )
+
+    def test_output_is_acknowledged_after_xterm_processes_it(self):
+        self._start_controlled_socket()
+        messages = self.web_driver.execute_async_script("""
+            const done = arguments[0];
+            testSocket.onmessage({data: JSON.stringify({status: "ready"})});
+            const output = new TextEncoder().encode("router");
+            testSocket.onmessage({data: output.buffer});
+            terminal.write("", () => done(testSocket.messages));
+        """)
+        self.assertIn({"type": "ack", "bytes": 6}, messages)
+
+
+@tag("selenium_tests", "ssh_e2e")
+@skipUnless(os.environ.get("WEBSHELL_SSH_E2E") == "1", "SSH container not enabled")
+class TestWebShellEndToEnd(
+    CreateDeviceMixin, SeleniumTestMixin, ChannelsLiveServerTestCase
+):
+    browser = "chrome"
+    retry_max = 0
+
+    @classmethod
+    def setUpClass(cls):
+        home = TemporaryDirectory()
+        cls.addClassCleanup(home.cleanup)
+        environment = patch.dict("os.environ", {"HOME": home.name, "SSH_AUTH_SOCK": ""})
+        environment.start()
+        cls.addClassCleanup(environment.stop)
+        super().setUpClass()
+
+    def test_admin_sends_input_and_receives_ssh_output(self):
+        organization = self._get_org()
+        device = self._create_device(
+            organization=organization, management_ip="127.0.0.1"
+        )
+        credentials = Credentials.objects.create(
+            organization=organization,
+            name="Disposable SSH container",
+            connector="openwisp_controller.connection.connectors.ssh.Ssh",
+            auto_add=False,
+            params={
+                "username": "webshell",
+                "password": "webshell-test-only",
+                "port": int(os.environ.get("WEBSHELL_SSH_PORT", "2222")),
+            },
+        )
+        DeviceConnection.objects.create(
+            device=device,
+            credentials=credentials,
+            enabled=True,
+            update_strategy=connection_settings.CONFIG_UPDATE_MAPPING[
+                "netjsonconfig.OpenWrt"
+            ],
+        )
+        self.login()
+        self.open(reverse("admin:config_device_change", args=[device.pk]))
+        original_window = self.web_driver.current_window_handle
+        self.find_element(
+            By.CSS_SELECTOR,
+            'form[action*="/config/device/"][action$="/webshell/"] button',
+        ).click()
+        wait = WebDriverWait(self.web_driver, 20)
+        wait.until(EC.number_of_windows_to_be(2))
+        shell_window = next(
+            handle
+            for handle in self.web_driver.window_handles
+            if handle != original_window
+        )
+        self.web_driver.switch_to.window(shell_window)
+        wait.until(
+            lambda driver: driver.find_element(By.ID, "connection-state").text
+            == "Connected"
+        )
+        terminal_input = self.web_driver.find_element(
+            By.CSS_SELECTOR, ".xterm-helper-textarea"
+        )
+        terminal_input.send_keys("printf '\\127EBSHELL_E2E_OK\\n'", Keys.ENTER)
+        wait.until(
+            lambda driver: "WEBSHELL_E2E_OK"
+            in driver.find_element(By.CSS_SELECTOR, ".xterm-screen").text
+        )
+        terminal_input.send_keys("exit", Keys.ENTER)
+        wait.until(
+            lambda driver: driver.find_element(By.ID, "connection-state").text
+            == "Session ended"
+        )
+        self.assertIn(
+            "Previous terminal output", self.find_element(By.ID, "status").text
+        )

@@ -1,24 +1,20 @@
-openwisp-webshell
-=================
+OpenWISP Web Shell
+==================
 
-OpenWISP Webshell is part of the `OpenWISP <https://openwisp.org/>`_ ecosystem.
+OpenWISP Web Shell adds an interactive SSH terminal to the OpenWISP admin.
+It uses Django Channels, AsyncSSH, and xterm.js, and reuses Controller's
+device permissions, organization access, and stored SSH connections.
 
-For an overview of OpenWISP modules and architecture, see the
-`OpenWISP Architecture Overview
-<https://openwisp.io/docs/stable/general/architecture.html>`_.
+The package is in early development and is not ready for production
+devices. Controller's preliminary SSH probe currently accepts unknown host
+keys. The optional host-key check on the later SSH connection does not
+protect credentials sent during that probe. See the `developer
+installation guide <docs/developer/installation.rst>`_ before using the
+module.
 
-Contributing
-------------
+User instructions are in the `Web Shell user guide
+<docs/user/intro.rst>`_. Contributor setup, local services, and test
+commands are in the `developer guide <docs/developer/installation.rst>`_.
 
-Please refer to the `OpenWISP contributing guidelines
-<https://openwisp.io/docs/dev/developer/contributing.html>`_.
-
-License
--------
-
-See `LICENSE <LICENSE>`_.
-
-Support
--------
-
-See `OpenWISP Support Channels <https://openwisp.org/support.html>`_.
+The source code is available at `github.com/openwisp/openwisp-webshell
+<https://github.com/openwisp/openwisp-webshell>`_.

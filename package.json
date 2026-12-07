@@ -1,0 +1,22 @@
+{
+  "name": "openwisp-webshell",
+  "private": true,
+  "packageManager": "yarn@1.22.22",
+  "scripts": {
+    "prepare-assets": "node scripts/prepare-assets.cjs"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.10.0",
+    "@xterm/xterm": "5.5.0",
+    "@xterm/addon-search": "0.15.0"
+  },
+  "staticAssets": {
+    "xterm/lib/xterm.js": "@xterm/xterm/lib/xterm.js",
+    "xterm/css/xterm.css": "@xterm/xterm/css/xterm.css",
+    "xterm/LICENSE": "@xterm/xterm/LICENSE",
+    "addon-fit/lib/addon-fit.js": "@xterm/addon-fit/lib/addon-fit.js",
+    "addon-fit/LICENSE": "@xterm/addon-fit/LICENSE",
+    "addon-search/lib/addon-search.js": "@xterm/addon-search/lib/addon-search.js",
+    "addon-search/LICENSE": "@xterm/addon-search/LICENSE"
+  }
+}

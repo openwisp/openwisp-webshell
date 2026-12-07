@@ -1,0 +1,17 @@
+include LICENSE
+include README.rst
+include CHANGES.rst
+# The asset manifest is also used to validate builds from a source distribution.
+include package.json
+recursive-include openwisp_webshell *
+recursive-exclude * *.pyc
+recursive-exclude * *.swp
+recursive-exclude * __pycache__
+recursive-exclude * *.db
+recursive-exclude * local_settings.py
+recursive-exclude tests *
+# Exclude local trust and credential data from source archives.
+recursive-exclude * *.key *.pem *.crt *.vault_pass
+# Exclude development tooling even when an earlier build cached these paths.
+exclude yarn.lock
+exclude scripts/prepare-assets.cjs

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Run shared OpenWISP checks and verify that model changes have migrations.
+set -euo pipefail
+openwisp-qa-check \
+    --skip-checkendline \
+    --migration-path ./openwisp_webshell/migrations \
+    --migration-module webshell \
+    --csslinter \
+    --jslinter "$@"

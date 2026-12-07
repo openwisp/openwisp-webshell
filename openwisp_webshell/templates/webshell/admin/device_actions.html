@@ -1,0 +1,11 @@
+{% load i18n %}
+<li style="margin-top:-2px">
+    {% if can_open %}
+    <form action="{{ action_url }}" method="post" target="_blank">
+        {% csrf_token %}
+        <button type="submit" class="button">{% trans "Open Web Shell" %}</button>
+    </form>
+    {% else %}
+    <button type="button" class="button" disabled>{% trans "Open Web Shell unavailable" %}</button>
+    {% endif %}
+</li>

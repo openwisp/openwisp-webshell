@@ -1,0 +1,9 @@
+{% extends "admin/config/device/change_form.html" %}
+{% load webshell %}
+
+{% block object-tools-items %}
+{% if original %}
+    {% webshell_device_actions original %}
+{% endif %}
+{{ block.super }}
+{% endblock %}

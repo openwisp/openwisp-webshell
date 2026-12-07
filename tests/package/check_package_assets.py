@@ -1,0 +1,31 @@
+"""Check that Python distributions contain the terminal assets and licenses."""
+
+import json
+from pathlib import Path
+from tarfile import open as open_tar
+from zipfile import ZipFile
+
+assets = json.loads(Path("package.json").read_text())["staticAssets"]
+distributions = Path("dist")
+sdist = next(distributions.glob("*.tar.gz"))
+wheel = next(distributions.glob("*.whl"))
+with open_tar(sdist) as archive:
+    with ZipFile(wheel) as wheel_archive:
+        source_files = set(archive.getnames())
+        wheel_files = set(wheel_archive.namelist())
+        for asset in assets:
+            relative_path = f"openwisp_webshell/static/webshell/vendor/{asset}"
+            source_path = next(
+                (name for name in source_files if name.endswith(f"/{relative_path}")),
+                None,
+            )
+            if source_path is None:
+                raise SystemExit(f"{sdist} is missing {relative_path}")
+            if relative_path not in wheel_files:
+                raise SystemExit(f"{wheel} is missing {relative_path}")
+            expected = Path(relative_path).read_bytes()
+            with archive.extractfile(source_path) as source_file:
+                if source_file.read() != expected:
+                    raise SystemExit(f"{sdist} has stale {relative_path}")
+            if wheel_archive.read(relative_path) != expected:
+                raise SystemExit(f"{wheel} has stale {relative_path}")
