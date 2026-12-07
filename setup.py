@@ -64,7 +64,7 @@ setup(
     zip_safe=False,
     python_requires=">=3.11",
     install_requires=[
-        "openwisp-controller~=1.3.3",
+        "openwisp-controller @ https://github.com/openwisp/openwisp-controller/archive/refs/heads/1.4.tar.gz",
         "channels>=4,<5",
         "asyncssh>=2.22,<3",
     ],
