@@ -132,7 +132,7 @@ class TestWebShell(CreateDeviceMixin, SeleniumTestMixin, StaticLiveServerTestCas
         WebDriverWait(self.web_driver, 5).until(
             lambda driver: driver.execute_script("return !!document.fullscreenElement")
         )
-        self.assertEqual(toggle.get_attribute("aria-pressed"), "true")
+        self.find_element(By.CSS_SELECTOR, '#fullscreen-toggle[aria-pressed="true"]')
         self.assertEqual(
             self.find_element(By.ID, "fullscreen-label").is_displayed(), True
         )
@@ -142,7 +142,7 @@ class TestWebShell(CreateDeviceMixin, SeleniumTestMixin, StaticLiveServerTestCas
                 "return !!document.fullscreenElement"
             )
         )
-        self.assertEqual(toggle.get_attribute("aria-pressed"), "false")
+        self.find_element(By.CSS_SELECTOR, '#fullscreen-toggle[aria-pressed="false"]')
 
     def test_disconnect_confirmation_can_be_cancelled_or_confirmed(self):
         WebDriverWait(self.web_driver, 5).until(
