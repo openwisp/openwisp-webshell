@@ -21,29 +21,39 @@ from openwisp_controller.connection.models import Credentials, DeviceConnection
 from openwisp_utils.tests import SeleniumTestMixin
 
 
-@tag("selenium_tests")
-class TestWebShell(CreateDeviceMixin, SeleniumTestMixin, StaticLiveServerTestCase):
+class WebShellSeleniumMixin(CreateDeviceMixin, SeleniumTestMixin):
     browser = "chrome"
 
-    def setUp(self):
-        self._create_admin(username=self.admin_username, password=self.admin_password)
-        self.device = self._create_device(organization=self._get_org())
-        self.login()
-        self.open(reverse("admin:config_device_change", args=[self.device.pk]))
+    def login(self, username=None, password=None, driver=None):
+        driver = driver or self.web_driver
+        super().login(username=username, password=password, driver=driver)
+        # With Chrome's eager page load strategy, SeleniumTestMixin.login() can
+        # return while the login POST is still on /admin/login/, letting the
+        # late redirect to /admin/ overwrite the next self.open() navigation.
+        self.wait_until(
+            lambda current_driver: "admin/login" not in current_driver.current_url,
+            timeout=10,
+            driver=driver,
+        )
+        self._wait_until_page_ready(driver=driver, timeout=10)
+
+    def _open_shell_window(self, device, timeout=5):
+        self.open(reverse("admin:config_device_change", args=[device.pk]))
         original_window = self.web_driver.current_window_handle
         self.addCleanup(self._close_shell, original_window)
         self.find_element(
             By.CSS_SELECTOR,
             'form[action*="/config/device/"][action$="/webshell/"] button',
+            timeout=timeout,
         ).click()
-        WebDriverWait(self.web_driver, 5).until(EC.number_of_windows_to_be(2))
+        WebDriverWait(self.web_driver, timeout).until(EC.number_of_windows_to_be(2))
         shell_window = next(
             handle
             for handle in self.web_driver.window_handles
             if handle != original_window
         )
         self.web_driver.switch_to.window(shell_window)
-        self.wait_for_presence(By.CSS_SELECTOR, "#terminal .xterm")
+        self.wait_for_presence(By.CSS_SELECTOR, "#terminal .xterm", timeout=timeout)
 
     def _close_shell(self, original_window):
         for handle in self.web_driver.window_handles:
@@ -51,6 +61,21 @@ class TestWebShell(CreateDeviceMixin, SeleniumTestMixin, StaticLiveServerTestCas
                 self.web_driver.switch_to.window(handle)
                 self.web_driver.close()
         self.web_driver.switch_to.window(original_window)
+
+
+@tag("selenium_tests")
+class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
+    def setUp(self):
+        self._create_admin(username=self.admin_username, password=self.admin_password)
+        self.device = self._create_device(organization=self._get_org())
+        self.login()
+        self._open_shell_window(self.device)
+        # Let the initial WSGI WebSocket 404 settle so status and button updates
+        # cannot shift layout during UI geometry and hover assertions.
+        WebDriverWait(self.web_driver, 5).until(
+            lambda driver: driver.find_element(By.ID, "connection-state").text
+            == "Connection failed"
+        )
 
     def test_bookmarked_page_waits_for_an_explicit_start(self):
         open_windows = set(self.web_driver.window_handles)
@@ -392,15 +417,21 @@ class TestWebShell(CreateDeviceMixin, SeleniumTestMixin, StaticLiveServerTestCas
         WebDriverWait(self.web_driver, 5).until(
             lambda driver: driver.execute_script("return !!document.fullscreenElement")
         )
+        self.find_element(By.CSS_SELECTOR, '#fullscreen-toggle[aria-pressed="true"]')
         ActionChains(self.web_driver).move_to_element(
             self.find_element(By.CSS_SELECTOR, ".webshell-heading h1")
         ).click().perform()
-        self.assertEqual(toggle.get_attribute("aria-pressed"), "true")
+        self.find_element(By.CSS_SELECTOR, '#fullscreen-toggle[aria-pressed="true"]')
         self.assertEqual(toggle.value_of_css_property("color"), default_color)
         self.assertEqual(
             toggle.value_of_css_property("background-color"), default_background
         )
         self.web_driver.execute_script("return document.exitFullscreen()")
+        WebDriverWait(self.web_driver, 5).until(
+            lambda driver: not driver.execute_script(
+                "return !!document.fullscreenElement"
+            )
+        )
 
     def test_open_search_button_is_not_highlighted_after_clicking_outside(self):
         toggle = self.find_element(By.ID, "search-toggle")
@@ -632,10 +663,7 @@ class TestWebShell(CreateDeviceMixin, SeleniumTestMixin, StaticLiveServerTestCas
 
 @tag("selenium_tests", "ssh_e2e")
 @skipUnless(os.environ.get("WEBSHELL_SSH_E2E") == "1", "SSH container not enabled")
-class TestWebShellEndToEnd(
-    CreateDeviceMixin, SeleniumTestMixin, ChannelsLiveServerTestCase
-):
-    browser = "chrome"
+class TestWebShellEndToEnd(WebShellSeleniumMixin, ChannelsLiveServerTestCase):
     retry_max = 0
 
     @classmethod
@@ -672,20 +700,8 @@ class TestWebShellEndToEnd(
             ],
         )
         self.login()
-        self.open(reverse("admin:config_device_change", args=[device.pk]))
-        original_window = self.web_driver.current_window_handle
-        self.find_element(
-            By.CSS_SELECTOR,
-            'form[action*="/config/device/"][action$="/webshell/"] button',
-        ).click()
+        self._open_shell_window(device, timeout=20)
         wait = WebDriverWait(self.web_driver, 20)
-        wait.until(EC.number_of_windows_to_be(2))
-        shell_window = next(
-            handle
-            for handle in self.web_driver.window_handles
-            if handle != original_window
-        )
-        self.web_driver.switch_to.window(shell_window)
         wait.until(
             lambda driver: driver.find_element(By.ID, "connection-state").text
             == "Connected"
