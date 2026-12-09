@@ -9,3 +9,8 @@ class WebshellConfig(AppConfig):
     label = "webshell"
     verbose_name = _("Web Shell")
     default_auto_field = "django.db.models.AutoField"
+
+    def ready(self):
+        from .admin import register_device_admin
+
+        register_device_admin()

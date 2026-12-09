@@ -722,3 +722,86 @@ class TestWebShellEndToEnd(WebShellSeleniumMixin, ChannelsLiveServerTestCase):
         self.assertIn(
             "Previous terminal output", self.find_element(By.ID, "status").text
         )
+
+
+@tag("selenium_tests")
+class TestDeviceChangelistWebShellButton(
+    WebShellSeleniumMixin, StaticLiveServerTestCase
+):
+    """Keep this separate from browser tests that open a shell in setUp."""
+
+    retry_max = 0
+
+    def setUp(self):
+        self._create_admin(username=self.admin_username, password=self.admin_password)
+        self.device = self._create_device(
+            organization=self._get_org(), management_ip="192.0.2.1"
+        )
+        self.login()
+
+    def test_clicking_button_starts_shell_in_new_tab(self):
+        self.open(reverse("admin:config_device_changelist"))
+        self.assertIn("webshell/admin.js", self.web_driver.page_source)
+        submit_form = self.web_driver.find_element(
+            By.CSS_SELECTOR, "body > form[hidden]"
+        )
+        button = self.find_element(By.CSS_SELECTOR, "button.webshell-changelist-button")
+        dimensions = self.web_driver.execute_script(
+            "return [arguments[0].getBoundingClientRect().width, "
+            "arguments[0].getBoundingClientRect().height];",
+            button,
+        )
+        self.assertEqual(dimensions, [24, 24])
+        self.assertIn("toggle-btn", button.get_attribute("class"))
+        self.assertEqual(button.get_attribute("type"), "button")
+        self.assertEqual(button.get_attribute("aria-label"), "Open Web Shell")
+        self.assertEqual(
+            button.get_attribute("data-webshell-url"),
+            reverse("webshell:open_terminal", args=[self.device.pk]),
+        )
+        self.assertNotEqual(button.get_attribute("data-csrf-token"), "")
+        glyph = button.find_element(By.CSS_SELECTOR, ".webshell-changelist-glyph")
+        self.assertEqual(
+            self.web_driver.execute_script(
+                "return getComputedStyle(arguments[0]).backgroundColor;", glyph
+            ),
+            "rgb(119, 119, 119)",
+        )
+        ActionChains(self.web_driver).move_to_element(button).perform()
+        self.assertEqual(
+            self.web_driver.execute_script(
+                "return getComputedStyle(arguments[0]).backgroundColor;", glyph
+            ),
+            "rgb(223, 93, 67)",
+        )
+        ActionChains(self.web_driver).move_to_element(
+            self.web_driver.find_element(By.ID, "header")
+        ).perform()
+        self.web_driver.execute_script("arguments[0].focus();", button)
+        self.assertEqual(
+            self.web_driver.execute_script(
+                "return getComputedStyle(arguments[0]).backgroundColor;", glyph
+            ),
+            "rgb(223, 93, 67)",
+        )
+        ip_cell = button.find_element(By.XPATH, "../..")
+        self.assertEqual(ip_cell.tag_name, "td")
+        self.assertIn("field-ip", ip_cell.get_attribute("class"))
+        self.assertIn("192.0.2.1", ip_cell.text)
+
+        original_window = self.web_driver.current_window_handle
+        button.click()
+        self.assertEqual(
+            submit_form.get_attribute("action"),
+            f"{self.live_server_url}{reverse('webshell:open_terminal', args=[self.device.pk])}",
+        )
+        WebDriverWait(self.web_driver, 5).until(EC.number_of_windows_to_be(2))
+        shell_window = next(
+            handle
+            for handle in self.web_driver.window_handles
+            if handle != original_window
+        )
+        self.web_driver.switch_to.window(shell_window)
+        self.wait_for_presence(By.ID, "status", timeout=5)
+        console = self.find_element(By.ID, "webshell-console")
+        self.assertEqual(console.get_attribute("data-autostart"), "true")

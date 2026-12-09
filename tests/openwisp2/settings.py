@@ -46,7 +46,6 @@ INSTALLED_APPS = [
     "allauth.account",
     "allauth.socialaccount",
     "django_extensions",
-    "openwisp_webshell",
     # openwisp2 modules
     "openwisp_users",
     "openwisp_controller.config",
@@ -63,6 +62,7 @@ INSTALLED_APPS = [
     # admin
     "django.contrib.admin",
     "django.forms",
+    "openwisp_webshell",
     # other dependencies
     "sortedm2m",
     "reversion",

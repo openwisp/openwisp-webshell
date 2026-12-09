@@ -10,12 +10,14 @@ from asgiref.sync import async_to_sync
 from channels.routing import URLRouter
 from channels.testing import WebsocketCommunicator
 from django.conf import settings
-from django.test import TransactionTestCase, override_settings
+from django.contrib import admin
+from django.test import RequestFactory, TransactionTestCase, override_settings
 from django.urls import reverse
 
 from openwisp_controller.config.tests.utils import CreateDeviceMixin
 from openwisp_controller.connection import settings as connection_settings
 from openwisp_controller.connection.models import Credentials, DeviceConnection
+from openwisp_webshell.admin import WebshellDeviceAdminMixin, register_device_admin
 from openwisp_webshell.channels import routing
 from openwisp_webshell.channels.consumers import TerminalConsumer, authorize
 from openwisp_webshell.channels.routing import terminal_application
@@ -286,3 +288,84 @@ class TestTerminalAuthorization(CreateDeviceMixin, TransactionTestCase):
             self.assertEqual(await communicator.connect(), (False, 4403))
             open_ssh.assert_not_called()
             await communicator.disconnect()
+
+    def test_device_changelist_does_not_probe_ssh_to_render_button(self):
+        self.device.last_ip = "192.0.2.1"
+        self.device.save()
+        self.client.force_login(self.user)
+        with patch(
+            "openwisp_webshell.ssh.DeviceConnection.get_working_connection"
+        ) as probe:
+            response = self.client.get(reverse("admin:config_device_changelist"))
+        probe.assert_not_called()
+        self.assertContains(response, "webshell-changelist-button")
+
+    def test_device_changelist_hides_webshell_for_deactivated_device(self):
+        self.device.deactivate()
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("admin:config_device_changelist"))
+        self.assertNotContains(
+            response, reverse("webshell:open_terminal", args=[self.device.pk])
+        )
+
+    def test_device_changelist_hides_webshell_without_an_ip_address(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("admin:config_device_changelist"))
+        self.assertNotContains(
+            response, reverse("webshell:open_terminal", args=[self.device.pk])
+        )
+
+    def test_device_changelist_hides_webshell_when_access_is_denied(self):
+        self.device.last_ip = "192.0.2.1"
+        self.device.save()
+        self.client.force_login(self.user)
+        with patch(
+            "openwisp_webshell.admin.can_open_webshell",
+            return_value=False,
+        ) as can_open:
+            response = self.client.get(reverse("admin:config_device_changelist"))
+        can_open.assert_called_once_with(self.user, self.device)
+        self.assertContains(response, "192.0.2.1")
+        self.assertNotContains(
+            response, reverse("webshell:open_terminal", args=[self.device.pk])
+        )
+
+    def test_registered_device_admin_extension_keeps_its_ip_column(self):
+        self.device.last_ip = "192.0.2.1"
+        self.device.save()
+
+        class MonitoringDeviceAdmin(admin.ModelAdmin):
+            list_display = ("mac_address", "ip")
+
+            class Media:
+                css = {}
+
+            def ip(self, device):
+                return device.last_ip
+
+        test_site = admin.AdminSite(name="webshell-test")
+        test_site.register(type(self.device), MonitoringDeviceAdmin)
+        with patch("openwisp_webshell.admin.admin.site", test_site):
+            register_device_admin()
+            registered_admin = test_site._registry[type(self.device)]
+            wrapped_admin_class = registered_admin.__class__
+            register_device_admin()
+            self.assertIs(
+                test_site._registry[type(self.device)].__class__, wrapped_admin_class
+            )
+            request = RequestFactory().get(reverse("admin:config_device_changelist"))
+            request.user = self.user
+            display = registered_admin.get_list_display(request)
+            ip_column = display[1]
+            rendered_ip = ip_column(self.device)
+
+        self.assertEqual(display[0], "mac_address")
+        self.assertEqual(len(display), len(MonitoringDeviceAdmin.list_display))
+        media_js = registered_admin.media._js
+        self.assertLess(
+            media_js.index("admin/js/jquery.init.js"),
+            media_js.index("webshell/admin.js"),
+        )
+        self.assertIsInstance(registered_admin, WebshellDeviceAdminMixin)
+        self.assertIn("192.0.2.1", rendered_ip)
+        self.assertIn("webshell-changelist-button", rendered_ip)
