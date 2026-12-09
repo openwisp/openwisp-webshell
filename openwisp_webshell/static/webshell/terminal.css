@@ -18,10 +18,10 @@
   color: var(--body-quiet-color);
 }
 .webshell-actions > button {
-    padding: 0.4rem 0.8rem;
-    font-size: 13px;
-    line-height: 20px;
-    text-transform: uppercase;
+  padding: 0.4rem 0.8rem;
+  font-size: 13px;
+  line-height: 20px;
+  text-transform: uppercase;
 }
 .webshell-state {
   display: inline-flex;

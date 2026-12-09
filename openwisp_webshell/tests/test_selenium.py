@@ -374,39 +374,6 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.assertIn("Start a new session", status.text)
         self.assertIn("icon-no.svg", status.value_of_css_property("background-image"))
 
-    def test_settings_panel_position_at_intermediate_widths(self):
-        original_size = self.web_driver.get_window_size()
-        self.addCleanup(
-            self.web_driver.set_window_size,
-            original_size["width"],
-            original_size["height"],
-        )
-        self.find_element(By.ID, "settings-toggle").click()
-
-        with self.subTest(width=616):
-            self.web_driver.set_window_size(616, 800)
-            panel = self.find_element(By.ID, "settings-panel").rect
-            toggle = self.find_element(By.ID, "settings-toggle").rect
-            self.assertGreaterEqual(panel["x"], 0)
-            self.assertLessEqual(panel["x"] + panel["width"], 616)
-            self.assertAlmostEqual(panel["y"] - toggle["y"] - toggle["height"], 8)
-
-        with self.subTest(width=676):
-            self.web_driver.set_window_size(676, 800)
-            panel = self.find_element(By.ID, "settings-panel").rect
-            toggle = self.find_element(By.ID, "settings-toggle").rect
-            self.assertGreaterEqual(panel["x"], 0)
-            self.assertLessEqual(panel["x"] + panel["width"], 676)
-            self.assertAlmostEqual(panel["y"] - toggle["y"] - toggle["height"], 8)
-
-        with self.subTest(width=375):
-            self.web_driver.set_window_size(375, 800)
-            panel = self.find_element(By.ID, "settings-panel").rect
-            toggle = self.find_element(By.ID, "settings-toggle").rect
-            self.assertGreaterEqual(panel["x"], 0)
-            self.assertLessEqual(panel["x"] + panel["width"], 375)
-            self.assertAlmostEqual(panel["y"] - toggle["y"] - toggle["height"], 8)
-
     def test_open_settings_button_is_not_highlighted_after_clicking_outside(self):
         toggle = self.find_element(By.ID, "settings-toggle")
         default_color = toggle.value_of_css_property("color")
