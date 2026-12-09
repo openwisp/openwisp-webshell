@@ -3,18 +3,10 @@ Developer Installation Instructions
 
 .. include:: ../partials/developer-docs.rst
 
-This guide sets up the local development project in ``tests/openwisp2``.
-That project integrates Web Shell with OpenWISP Controller for development
-and testing. It is not production configuration.
-
-.. warning::
-
-    Do not use this build with production devices. Controller's
-    preliminary SSH probe currently accepts unknown host keys. The
-    optional ``OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE`` setting checks only
-    the later AsyncSSH connection and cannot protect credentials sent
-    during the preliminary probe. Production use requires an approved
-    Controller host-identity enrollment and probe policy.
+This guide explains how to set up a local development environment for
+OpenWISP Web Shell. The test project in ``tests/openwisp2`` integrates Web
+Shell with OpenWISP Controller. This setup is intended for development and
+testing only.
 
 .. contents:: **Table of contents**:
     :depth: 2
