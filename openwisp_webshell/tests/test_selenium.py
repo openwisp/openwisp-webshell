@@ -15,13 +15,13 @@ from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
-from openwisp_controller.config.tests.utils import CreateDeviceMixin
 from openwisp_controller.connection import settings as connection_settings
 from openwisp_controller.connection.models import Credentials, DeviceConnection
+from openwisp_controller.connection.tests.utils import CreateConnectionsMixin
 from openwisp_utils.tests import SeleniumTestMixin
 
 
-class WebShellSeleniumMixin(CreateDeviceMixin, SeleniumTestMixin):
+class WebShellSeleniumMixin(CreateConnectionsMixin, SeleniumTestMixin):
     browser = "chrome"
 
     def login(self, username=None, password=None, driver=None):
@@ -67,7 +67,13 @@ class WebShellSeleniumMixin(CreateDeviceMixin, SeleniumTestMixin):
 class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
     def setUp(self):
         self._create_admin(username=self.admin_username, password=self.admin_password)
-        self.device = self._create_device(organization=self._get_org())
+        self.device = self._create_device(organization=self._get_org(), last_ip=None)
+        self._create_device_connection(
+            device=self.device,
+            update_strategy=connection_settings.CONFIG_UPDATE_MAPPING[
+                "netjsonconfig.OpenWrt"
+            ],
+        )
         self.login()
         self._open_shell_window(self.device)
         # Let the initial WSGI WebSocket 404 settle so status and button updates
@@ -94,14 +100,20 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             lambda driver: driver.find_element(By.ID, "connection-state").text
             == "Not connected"
         )
-        self.assertEqual(self.find_element(By.ID, "relaunch").text, "Start session")
+        # The admin theme displays object-tool labels in uppercase.
+        self.assertEqual(
+            self.find_element(By.ID, "relaunch").get_attribute("textContent"),
+            "Start session",
+        )
 
     def test_connection_failure_offers_a_new_session(self):
         state = self.find_element(By.ID, "connection-state")
         WebDriverWait(self.web_driver, 5).until(
             lambda driver: state.text == "Connection failed"
         )
-        self.assertEqual(self.find_element(By.ID, "relaunch").text, "Retry")
+        self.assertEqual(
+            self.find_element(By.ID, "relaunch").get_attribute("textContent"), "Retry"
+        )
         self.assertEqual(
             self.find_element(By.ID, "terminal-placeholder").is_displayed(), True
         )
@@ -494,7 +506,9 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.assertEqual(
             self.web_driver.execute_script("return terminal.options.disableStdin"), True
         )
-        self.assertEqual(self.find_element(By.ID, "relaunch").text, "Connect")
+        self.assertEqual(
+            self.find_element(By.ID, "relaunch").get_attribute("textContent"), "Connect"
+        )
 
     def test_oversized_unicode_paste_is_rejected_before_sending(self):
         self._start_controlled_socket()
@@ -737,6 +751,12 @@ class TestDeviceChangelistWebShellButton(
         self.device = self._create_device(
             organization=self._get_org(), management_ip="192.0.2.1"
         )
+        self._create_device_connection(
+            device=self.device,
+            update_strategy=connection_settings.CONFIG_UPDATE_MAPPING[
+                "netjsonconfig.OpenWrt"
+            ],
+        )
         self.login()
 
     def test_clicking_button_starts_shell_in_new_tab(self):
@@ -805,3 +825,29 @@ class TestDeviceChangelistWebShellButton(
         self.wait_for_presence(By.ID, "status", timeout=5)
         console = self.find_element(By.ID, "webshell-console")
         self.assertEqual(console.get_attribute("data-autostart"), "true")
+
+    def test_device_without_connection_hides_list_button_and_explains_disabled_action(
+        self,
+    ):
+        DeviceConnection.objects.filter(device=self.device).delete()
+        self.open(reverse("admin:config_device_changelist"))
+        self.assertEqual(
+            self.web_driver.find_elements(
+                By.CSS_SELECTOR, "button.webshell-changelist-button"
+            ),
+            [],
+        )
+        self.open(reverse("admin:config_device_change", args=[self.device.pk]))
+        action = self.find_element(
+            By.CSS_SELECTOR, 'button[aria-label^="Open Web Shell. Add SSH credentials"]'
+        )
+        self.assertEqual(action.is_enabled(), False)
+        self.assertEqual(action.get_attribute("textContent"), "Open Web Shell")
+        self.assertEqual(
+            action.get_attribute("title"),
+            "Add SSH credentials to this device and enable the connection.",
+        )
+        self.assertEqual(
+            action.find_element(By.XPATH, "..").get_attribute("title"),
+            "Add SSH credentials to this device and enable the connection.",
+        )

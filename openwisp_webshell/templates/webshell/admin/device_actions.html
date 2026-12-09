@@ -1,11 +1,14 @@
 {% load i18n %}
+{% if can_open %}
 <li style="margin-top:-2px">
-    {% if can_open %}
     <form action="{{ action_url }}" method="post" target="_blank">
         {% csrf_token %}
-        <button type="submit" class="button">{% trans "Open Web Shell" %}</button>
+        {% if not has_connection %}
+        {% trans 'Add SSH credentials to this device and enable the connection.' as no_connection_reason %}
+        {% endif %}
+        <span{% if not has_connection %} title="{{ no_connection_reason }}"{% endif %}>
+            <button type="submit" class="button"{% if not has_connection %} disabled title="{{ no_connection_reason }}" aria-label="{% trans 'Open Web Shell. Add SSH credentials to this device and enable the connection.' %}"{% endif %}>{% trans "Open Web Shell" %}</button>
+        </span>
     </form>
-    {% else %}
-    <button type="button" class="button" disabled>{% trans "Open Web Shell unavailable" %}</button>
-    {% endif %}
 </li>
+{% endif %}

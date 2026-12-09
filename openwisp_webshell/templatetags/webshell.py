@@ -13,5 +13,6 @@ def webshell_device_actions(context, device):
     request = context["request"]
     return {
         "can_open": can_open_webshell(request.user, device),
+        "has_connection": device.webshell_has_connection,
         "action_url": reverse("webshell:open_terminal", args=[device.pk]),
     }

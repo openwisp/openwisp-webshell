@@ -101,6 +101,15 @@ class PackageAssetsTest(unittest.TestCase):
             self.assertIn("yarn prepare-assets", result.stdout + result.stderr)
 
     def test_prepared_sdist_builds_discoverable_wheel_without_node_modules(self):
+        # A partial package can import missing modules from an editable checkout.
+        shutil.copytree(
+            "openwisp_webshell",
+            self.package,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns(
+                "tests", "vendor", "__pycache__", "*.pyc", "*.key", "*.pem", "*.crt"
+            ),
+        )
         # Distinct fixture bytes prove preparation and both builds use Yarn's files.
         installed = self.root / "node_modules"
         for name in (
@@ -171,25 +180,47 @@ class PackageAssetsTest(unittest.TestCase):
                 sys.executable,
                 "-c",
                 textwrap.dedent("""
+                    import os
                     import sys
                     from pathlib import Path
 
                     sys.path.insert(0, sys.argv[1])
-                    from django.conf import settings
-                    settings.configure(INSTALLED_APPS=['openwisp_webshell'])
+                    sys.path.insert(1, sys.argv[2])
+                    os.environ['TESTING'] = '1'
+                    os.environ['DJANGO_SETTINGS_MODULE'] = 'openwisp2.settings'
                     import django
                     django.setup()
                     from django.contrib.staticfiles.finders import AppDirectoriesFinder
+                    import openwisp_webshell
+                    import openwisp_webshell.admin
+                    import openwisp_webshell.apps
+                    import openwisp_webshell.views
+
+                    installed = Path(sys.argv[1]).resolve()
+                    assert Path(openwisp_webshell.__file__).is_relative_to(installed), (
+                        'Package imported from checkout'
+                    )
+                    assert Path(openwisp_webshell.apps.__file__).is_relative_to(installed), (
+                        'App config imported from checkout'
+                    )
+                    assert Path(openwisp_webshell.admin.__file__).is_relative_to(installed), (
+                        'Admin imported from checkout'
+                    )
+                    assert Path(openwisp_webshell.views.__file__).is_relative_to(installed), (
+                        'Views imported from checkout'
+                    )
 
                     asset = AppDirectoriesFinder().find(
                         'webshell/vendor/xterm/lib/xterm.js'
                     )
                     assert asset, 'Installed wheel is missing the terminal library'
+                    assert Path(asset).is_relative_to(installed), 'Asset found outside the installed wheel'
                     assert Path(asset).read_text() == (
                         'installed dependency: @xterm/xterm/lib/xterm.js'
                     ), 'Installed wheel contains stale terminal bytes'
                     """),
                 str(installation),
+                str(Path(__file__).resolve().parents[2] / "tests"),
             ],
             cwd=self.root / "dist",
             capture_output=True,

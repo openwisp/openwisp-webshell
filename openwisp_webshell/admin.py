@@ -1,6 +1,7 @@
 """Extend the registered Controller device admin with the Web Shell icon."""
 
 from django.contrib import admin
+from django.db.models import Exists, OuterRef
 from django.middleware.csrf import get_token
 from django.urls import reverse
 from django.utils.html import format_html
@@ -10,6 +11,7 @@ from swapper import load_model
 from openwisp_webshell.views import can_open_webshell
 
 Device = load_model("config", "Device")
+DeviceConnection = load_model("connection", "DeviceConnection")
 
 
 class WebshellDeviceAdminMixin:
@@ -23,7 +25,11 @@ class WebshellDeviceAdminMixin:
 
         def ip_with_webshell(device):
             ip = self.ip(device)
-            if not ip or not can_open_webshell(request.user, device):
+            if (
+                not ip
+                or not can_open_webshell(request.user, device)
+                or not device.webshell_has_connection
+            ):
                 return ip
             terminal_url = reverse("webshell:open_terminal", args=[device.pk])
             return format_html(
@@ -46,6 +52,28 @@ class WebshellDeviceAdminMixin:
         ip_with_webshell.admin_order_field = getattr(self.ip, "admin_order_field", None)
         fields[fields.index("ip")] = ip_with_webshell
         return fields
+
+    def render_change_form(self, request, context, *args, **kwargs):
+        context["webshell_parent_template"] = self.webshell_parent_template
+        return super().render_change_form(request, context, *args, **kwargs)
+
+    def get_queryset(self, request):
+        # Match Controller's SSH candidates without probing each device on page load.
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(
+                webshell_has_connection=Exists(
+                    DeviceConnection.objects.filter(
+                        device_id=OuterRef("pk"),
+                        enabled=True,
+                        credentials__connector=(
+                            "openwisp_controller.connection.connectors.ssh.Ssh"
+                        ),
+                    )
+                )
+            )
+        )
 
 
 def register_device_admin():
@@ -70,6 +98,13 @@ def register_device_admin():
 
     class DeviceAdmin(WebshellDeviceAdminMixin, base_device_admin):
         list_display = list(base_device_admin.list_display)
+        # Select Web Shell explicitly because Controller is earlier in app order.
+        # Extend the registered admin's template to preserve Monitoring and others.
+        webshell_parent_template = (
+            base_device_admin.change_form_template
+            or "admin/config/device/change_form.html"
+        )
+        change_form_template = "webshell/admin/change_form.html"
 
         class Media(base_device_admin.Media):
             css = media_css
