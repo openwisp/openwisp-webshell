@@ -63,8 +63,15 @@ jobs:
       - name: Identify runner image
         id: platform
         run: |
-          echo "image_os=$ImageOS" >> "$GITHUB_OUTPUT"
-          echo "image_version=$ImageVersion" >> "$GITHUB_OUTPUT"
+          {
+            echo "image_os=$ImageOS"
+            echo "image_version=$ImageVersion"
+            echo "node_version=$(node --version)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Get yarn cache directory path
+        id: yarn-cache-dir-path
+        run: echo "dir=$(yarn cache dir)" >> "$GITHUB_OUTPUT"
 
       - name: Prepare APT cache
         run: |
@@ -90,6 +97,19 @@ jobs:
                 steps.platform.outputs.image_os, steps.python.outputs.python-version,
                 matrix.django-version, hashFiles('setup.py', 'requirements-test.txt',
                 'requirements.txt', 'install-ci-deps.sh')) }}
+
+      - name: Cache yarn
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.yarn-cache-dir-path.outputs.dir }}
+            node_modules/*
+            !node_modules/.cache
+            !node_modules/.cache/**
+          key: >-
+            ${{ format('{0}-{1}-{2}-yarn-{3}-{4}', runner.os, runner.arch,
+                steps.platform.outputs.image_os, steps.platform.outputs.node_version,
+                hashFiles('yarn.lock', 'package.json', 'install-ci-deps.sh')) }}
 
       - name: Disable man page auto-update
         run: |

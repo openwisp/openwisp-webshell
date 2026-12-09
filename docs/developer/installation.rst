@@ -125,16 +125,15 @@ Run QA checks with:
 
     ./run-qa-checks
 
-In a checkout with no commits, pass ``--skip-checkcommit``.
-
-Run tests with:
+Run tests with (make sure you have the :ref:`selenium dependencies
+<selenium_dependencies>` installed locally first):
 
 .. code-block:: shell
 
     ./runtests
 
-    Run tests with (make sure you have the :ref:`selenium dependencies
-    -<selenium_dependencies>` installed locally first):
+This runs the standard tests with coverage, then the browser tests. The
+browser-to-SSH test requires an additional opt-in, as described below.
 
 To run a focused Django test, pass its dotted module, class, or method
 path to ``./runtests``:

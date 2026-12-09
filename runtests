@@ -18,15 +18,16 @@ from openwisp_utils.test.runner import (
 
 def run_full_suite():
     """Run the CI coverage and browser configurations."""
-    command = ["coverage", "run", "./runtests", "--suite"]
+    # Parallel data files allow coverage combine to find each run, including retries.
+    command = ["coverage", "run", "--parallel-mode", "./runtests", "--suite"]
     suite = ["./runtests", "--suite"]
-    exclude_selenium = ["--exclude-tag=selenium_tests"]
+    standard_args = ["--exclude-tag=selenium_tests", "--no-input"]
 
     subprocess.run(["coverage", "erase"], check=True)
     print("Starting standard tests", flush=True)
-    result = subprocess.run(command + ["--parallel"] + exclude_selenium)
+    result = subprocess.run(command + ["--parallel"] + standard_args)
     if result.returncode:
-        subprocess.run(command + exclude_selenium, check=True)
+        subprocess.run(command + standard_args, check=True)
     print("Starting selenium browser tests", flush=True)
     subprocess.run(suite + ["--tag=selenium_tests", "--no-input"], check=True)
     subprocess.run(["coverage", "combine"], check=True)
