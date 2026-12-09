@@ -73,14 +73,36 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         self.device_id = self.scope["url_route"]["kwargs"]["device_id"]
         self.session = asyncio.create_task(self.run_authorized())
 
+    def get_rejection_log_context(self, failure_reason):
+        user = self.scope["user"]
+        context = {
+            "webshell_session_id": str(uuid4()),
+            "webshell_user_id": getattr(user, "pk", None),
+            "webshell_device_id": self.device_id,
+            "webshell_failure_reason": failure_reason,
+        }
+        return context
+
+    async def log_rejection(self, failure_reason):
+        logger.warning(
+            "Web Shell session rejected",
+            extra=self.get_rejection_log_context(failure_reason),
+        )
+
     async def run_authorized(self):
         try:
             async with asyncio.timeout(self.authorization_timeout):
                 allowed = await authorize(self.scope["user"], self.device_id)
-        except (DatabaseError, TimeoutError):
+        except DatabaseError:
+            await self.log_rejection("authorization_database_error")
+            await self.close(code=CLOSE_FAILED)
+            return
+        except TimeoutError:
+            await self.log_rejection("authorization_timeout")
             await self.close(code=CLOSE_FAILED)
             return
         if not allowed:
+            await self.log_rejection("authorization_denied")
             await self.close(code=4403)
             return
         self.log_context = {

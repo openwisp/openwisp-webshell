@@ -532,6 +532,7 @@ class TestTerminalProtocol(SimpleTestCase):
         with (
             patch("openwisp_webshell.channels.routing.AuthMiddlewareStack", middleware),
             patch("openwisp_webshell.channels.routing.SESSION_LIMIT", 1, create=True),
+            patch("openwisp_webshell.channels.routing.logger.warning") as warning,
         ):
             application = URLRouter(get_routes())
             headers = [(b"origin", b"http://localhost")]
@@ -551,6 +552,15 @@ class TestTerminalProtocol(SimpleTestCase):
                     {"status": "error", "reason": "busy"},
                 )
                 self.assertEqual((await excess.receive_output())["code"], 4503)
+                warning.assert_called_once()
+                (message,) = warning.call_args.args
+                context = warning.call_args.kwargs["extra"]
+                self.assertEqual(message, "Web Shell session rejected")
+                self.assertEqual(
+                    context["webshell_failure_reason"], "capacity_rejected"
+                )
+                self.assertNotIn("webshell_user_id", context)
+                self.assertNotIn("webshell_device_id", context)
             finally:
                 existing.future.cancel()
                 excess.future.cancel()
@@ -562,25 +572,63 @@ class TestTerminalProtocol(SimpleTestCase):
         async def stalled_authorization(user, device_id):
             await asyncio.Future()
 
-        async def check_failure(side_effect):
+        async def check_failure(side_effect, expected_reason):
+            user = Mock(pk=123)
             with (
                 patch.object(consumers, "authorize", side_effect=side_effect),
                 patch.object(consumers, "open_ssh") as open_ssh,
                 patch.object(TerminalConsumer, "authorization_timeout", 0.05),
+                patch.object(consumers.logger, "warning") as warning,
             ):
                 communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
                 communicator.scope.update(
-                    user=Mock(), url_route={"kwargs": {"device_id": "test-device"}}
+                    user=user, url_route={"kwargs": {"device_id": "test-device"}}
                 )
                 self.assertEqual(await communicator.connect(), (False, 4500))
                 open_ssh.assert_not_called()
+                warning.assert_called_once()
+                (message,) = warning.call_args.args
+                context = warning.call_args.kwargs["extra"]
+                self.assertEqual(message, "Web Shell session rejected")
+                self.assertEqual(context["webshell_failure_reason"], expected_reason)
+                self.assertEqual(context["webshell_user_id"], 123)
+                self.assertEqual(context["webshell_device_id"], "test-device")
+                self.assertIn("webshell_session_id", context)
+                self.assertNotIn("database unavailable", str(warning.call_args))
+                self.assertNotIn("sensitive-password", str(warning.call_args))
                 await communicator.disconnect()
 
         with self.subTest("database failure"):
-            await check_failure(DatabaseError("database unavailable"))
+            await check_failure(
+                DatabaseError("database unavailable"),
+                "authorization_database_error",
+            )
 
         with self.subTest("authorization timeout"):
-            await check_failure(stalled_authorization)
+            await check_failure(stalled_authorization, "authorization_timeout")
+
+    async def test_denied_authorization_logs_safe_reason_without_device_lookup(self):
+        user = Mock(pk=321)
+        with (
+            patch.object(consumers, "authorize", return_value=False),
+            patch.object(consumers, "open_ssh") as open_ssh,
+            patch.object(consumers.logger, "warning") as warning,
+        ):
+            communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
+            communicator.scope.update(
+                user=user, url_route={"kwargs": {"device_id": "test-device"}}
+            )
+            self.assertEqual(await communicator.connect(), (False, 4403))
+            open_ssh.assert_not_called()
+            warning.assert_called_once()
+            (message,) = warning.call_args.args
+            context = warning.call_args.kwargs["extra"]
+            self.assertEqual(message, "Web Shell session rejected")
+            self.assertEqual(context["webshell_failure_reason"], "authorization_denied")
+            self.assertEqual(context["webshell_user_id"], 321)
+            self.assertEqual(context["webshell_device_id"], "test-device")
+            self.assertIn("webshell_session_id", context)
+            await communicator.disconnect()
 
     async def test_ssh_setup_failures_report_safe_status_and_close(self):
         async def check_failure(error, expected_status, expected_code):
