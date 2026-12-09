@@ -1,3 +1,4 @@
+---
 name: OpenWISP Web Shell CI
 
 on:
@@ -21,16 +22,11 @@ jobs:
   test:
     name: Python==${{ matrix.python-version }} | ${{ matrix.django-version }}
     runs-on: ubuntu-24.04
-    services:
-      redis:
-        image: redis:7
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+    env:
+      AI_REVIEW_BROWSERS: chrome
+      AI_REVIEW_SERVICES: redis
+      AI_REVIEW_SYSTEM_DEPS: "true"
+
     strategy:
       fail-fast: false
       matrix:
@@ -47,49 +43,79 @@ jobs:
             django-version: django~=6.0.0
           - python-version: "3.11"
             django-version: django~=6.1.0
+        include:
+          - python-version: "3.13"
+            django-version: django~=6.1.0
+            review_default: true # Used by on-demand AI reviews
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
+        id: python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install system dependencies
+      - name: Identify runner image
+        id: platform
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            gdal-bin libgeos-dev libproj-dev libspatialite-dev \
-            libsqlite3-dev libsqlite3-mod-spatialite
+          echo "image_os=$ImageOS" >> "$GITHUB_OUTPUT"
+          echo "image_version=$ImageVersion" >> "$GITHUB_OUTPUT"
 
-      - name: Install Prettier
-        run: npm install --global prettier
-
-      - name: Install Python dependencies
+      - name: Prepare APT cache
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e . -r requirements-test.txt
-          python -m pip install "${{ matrix.django-version }}"
+          mkdir -p "$HOME/.cache/apt-ci/staging/partial"
+          printf 'Dir::Cache::archives "%s/";\nBinary::apt::APT::Keep-Downloaded-Packages "true";\n' \
+            "$HOME/.cache/apt-ci/staging" | sudo tee /etc/apt/apt.conf.d/99-openwisp-cache >/dev/null
 
-      - name: Run QA checks
-        run: ./run-qa-checks
+      - name: Cache APT downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/apt-ci/staging/*.deb
+          key: >-
+            ${{ format('apt-{0}-{1}-{2}-{3}-{4}-{5}', runner.os, runner.arch, steps.platform.outputs.image_os,
+                steps.platform.outputs.image_version, '', hashFiles('install-ci-deps.sh', 'install-dev.sh')) }}
 
-      # The shared newline checker does not exclude upstream node_modules files.
-      - name: Install terminal dependencies
+      - name: Cache pip downloads
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: >-
+            ${{ format('{0}-{1}-{2}-pip-{3}-{4}-{5}', runner.os, runner.arch,
+                steps.platform.outputs.image_os, steps.python.outputs.python-version,
+                matrix.django-version, hashFiles('setup.py', 'requirements-test.txt',
+                'requirements.txt', 'install-ci-deps.sh')) }}
+
+      - name: Disable man page auto-update
         run: |
-          npm install --global yarn@1.22.22
-          yarn install --frozen-lockfile
+          echo 'set man-db/auto-update false' | sudo debconf-communicate >/dev/null
+          sudo dpkg-reconfigure man-db
 
-      - name: Run Django test suite
-        run: ./runtests
+      - name: Install Dependencies
+        id: deps
+        env:
+          DJANGO_VERSION: ${{ matrix.django-version }}
+        run: ./install-ci-deps.sh
+
+      - name: Start redis
+        if: ${{ !cancelled() && steps.deps.conclusion == 'success' }}
+        run: docker compose up -d redis
 
       - name: Start disposable SSH device
+        if: ${{ !cancelled() && steps.deps.conclusion == 'success' }}
         run: docker compose up -d --build --wait ssh-test
 
-      - name: Run browser tests
-        run: python runtests.py --no-input --tag=selenium_tests
+      - name: QA checks
+        run: ./run-qa-checks
+
+      - name: Tests
+        if: ${{ !cancelled() && steps.deps.conclusion == 'success' }}
+        run: ./runtests
         env:
           SELENIUM_HEADLESS: 1
           WEBSHELL_SSH_E2E: 1

@@ -137,12 +137,11 @@ Run tests with:
     -<selenium_dependencies>` installed locally first):
 
 To run a focused Django test, pass its dotted module, class, or method
-path to ``./runtests``. Alternatively, use Django's ``-k`` and tag
-options:
+path to ``./runtests``:
 
 .. code-block:: shell
 
-    python runtests.py --no-input --verbosity=2 --exclude-tag=selenium_tests -k TestTerminal
+    ./runtests openwisp_webshell.tests.test_terminal.TestTerminalProtocol --exclude-tag=selenium_tests
 
 The browser-to-SSH end-to-end test is disabled by default. To run it,
 start the disposable, loopback-only SSH container with Docker Compose and
@@ -151,7 +150,7 @@ opt in:
 .. code-block:: shell
 
     docker compose up -d --build --wait ssh-test
-    WEBSHELL_SSH_E2E=1 SELENIUM_HEADLESS=1 python runtests.py --no-input --tag=ssh_e2e
+    WEBSHELL_SSH_E2E=1 SELENIUM_HEADLESS=1 ./runtests openwisp_webshell.tests.test_selenium.TestWebShellEndToEnd
 
 The test target listens on port 2222 by default. To use a different port,
 set ``WEBSHELL_SSH_PORT`` to the same value for both commands. Its
