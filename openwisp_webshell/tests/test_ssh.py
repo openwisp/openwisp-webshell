@@ -156,7 +156,9 @@ class TestSSHAdapter(SimpleTestCase):
                     finally:
                         if not connecting.done():
                             connecting.cancel()
-                            await asyncio.gather(connecting, return_exceptions=True)
+                        # Also retrieves the exception of a task that
+                        # already failed, so no warning is left behind.
+                        await asyncio.gather(connecting, return_exceptions=True)
         finally:
             server.close()
             await server.wait_closed()
