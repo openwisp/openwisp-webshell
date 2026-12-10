@@ -97,6 +97,34 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(async_to_sync(authorize)(manager, foreign_device.pk), False)
 
+    def test_manager_socket_for_foreign_device_is_rejected_by_route(self):
+        foreign_org = self._create_org(name="Foreign", slug="foreign")
+        foreign_device = self._create_device(
+            organization=foreign_org, mac_address="00:11:22:33:44:88"
+        )
+        manager = self._create_administrator(
+            organizations=[self.org], username="foreign-manager"
+        )
+        self.client.force_login(manager)
+        cookie = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        async_to_sync(self._assert_foreign_socket_rejected)(foreign_device.pk, cookie)
+
+    async def _assert_foreign_socket_rejected(self, device_pk, cookie):
+        communicator = WebsocketCommunicator(
+            routing.application,
+            f"/ws/webshell/{device_pk}/",
+            headers=[
+                (b"origin", b"http://127.0.0.1:8001"),
+                (b"cookie", cookie.OutputString().split(";", 1)[0].encode()),
+            ],
+        )
+        with patch("openwisp_webshell.channels.consumers.connect_to_device") as connect:
+            try:
+                self.assertEqual(await communicator.connect(), (False, 4403))
+                connect.assert_not_called()
+            finally:
+                await communicator.disconnect()
+
     def test_staff_manager_without_change_permission_is_rejected(self):
         manager = self._create_user(is_staff=True)
         self._create_org_user(user=manager, organization=self.org, is_admin=True)
@@ -131,11 +159,19 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(async_to_sync(authorize)(self.user, self.device.pk), False)
 
+    def _routing_with_current_allowed_hosts(self):
+        # Reloading captures the overridden ALLOWED_HOSTS in the origin
+        # validator. Restore the original application afterwards so later
+        # tests in this process are not left with the narrowed hosts.
+        self.addCleanup(setattr, routing, "application", routing.application)
+        return reload(routing).application
+
     async def test_socket_without_origin_is_rejected(self):
         with override_settings(ALLOWED_HOSTS=["127.0.0.1"]):
             # The origin validator captures ALLOWED_HOSTS when routing is loaded.
             communicator = WebsocketCommunicator(
-                reload(routing).application, f"/ws/webshell/{self.device.pk}/"
+                self._routing_with_current_allowed_hosts(),
+                f"/ws/webshell/{self.device.pk}/",
             )
             connected, code = await communicator.connect()
             self.assertEqual((connected, code), (False, 1000))
@@ -143,7 +179,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
     async def test_allowed_host_origin_ignores_scheme_and_port(self):
         with override_settings(ALLOWED_HOSTS=["127.0.0.1"]):
             communicator = WebsocketCommunicator(
-                reload(routing).application,
+                self._routing_with_current_allowed_hosts(),
                 f"/ws/webshell/{self.device.pk}/",
                 headers=[(b"origin", b"https://127.0.0.1:8003")],
             )
@@ -290,7 +326,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
     async def test_project_routes_reject_untrusted_origin(self):
         with override_settings(ALLOWED_HOSTS=["127.0.0.1"]):
             communicator = WebsocketCommunicator(
-                reload(routing).application,
+                self._routing_with_current_allowed_hosts(),
                 f"/ws/webshell/{self.device.pk}/",
                 headers=[(b"origin", b"https://attacker.invalid")],
             )
@@ -299,7 +335,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
     async def test_project_routes_require_session_authentication(self):
         with override_settings(ALLOWED_HOSTS=["127.0.0.1"]):
             communicator = WebsocketCommunicator(
-                reload(routing).application,
+                self._routing_with_current_allowed_hosts(),
                 f"/ws/webshell/{self.device.pk}/",
                 headers=[(b"origin", b"http://127.0.0.1")],
             )
@@ -314,9 +350,11 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
             user=self.user, url_route={"kwargs": {"device_id": uuid4()}}
         )
         with patch("openwisp_webshell.channels.consumers.connect_to_device") as connect:
-            self.assertEqual(await communicator.connect(), (False, 4403))
-            connect.assert_not_called()
-            await communicator.disconnect()
+            try:
+                self.assertEqual(await communicator.connect(), (False, 4403))
+                connect.assert_not_called()
+            finally:
+                await communicator.disconnect()
 
     def test_device_changelist_does_not_probe_ssh_to_render_button(self):
         self.device.last_ip = "192.0.2.1"

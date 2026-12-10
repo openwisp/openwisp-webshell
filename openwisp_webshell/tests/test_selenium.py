@@ -649,7 +649,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             terminal.write = (data, callback) => {
                 writeCallback = callback;
             };
-            const output = new TextEncoder().encode("router");
+            const output = new TextEncoder().encode("A🙂");
             testSocket.onmessage({data: output.buffer});
             const before = testSocket.messages.filter(
                 message => message.type === "ack"
@@ -660,7 +660,8 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             );
             return [before, after];
         """)
-        self.assertEqual(result, [[], [{"type": "ack", "bytes": 6}]])
+        # "A🙂" is two characters but five UTF-8 bytes.
+        self.assertEqual(result, [[], [{"type": "ack", "bytes": 5}]])
 
 
 @tag("selenium_tests", "ssh_e2e")
@@ -798,6 +799,7 @@ class TestDeviceChangelistWebShellButton(
         self.assertIn("192.0.2.1", ip_cell.text)
 
         original_window = self.web_driver.current_window_handle
+        self.addCleanup(self._close_shell, original_window)
         button.click()
         self.assertEqual(
             submit_form.get_attribute("action"),

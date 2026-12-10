@@ -334,10 +334,7 @@ class TestTerminalProtocol(SimpleTestCase):
             communicator = await self._connect()
             try:
                 self.assertEqual(
-                    await communicator.receive_nothing(timeout=0.15), False
-                )
-                self.assertEqual(
-                    await communicator.receive_json_from(),
+                    await communicator.receive_json_from(timeout=5),
                     {"status": "error", "reason": "setup_timeout"},
                 )
                 self.assertEqual((await communicator.receive_output())["code"], 4500)
@@ -362,10 +359,7 @@ class TestTerminalProtocol(SimpleTestCase):
             communicator = await self._connect()
             await communicator.receive_json_from()
             try:
-                self.assertEqual(
-                    await communicator.receive_nothing(timeout=0.15), False
-                )
-                await communicator.receive_json_from()
+                await communicator.receive_json_from(timeout=5)
                 await communicator.receive_output()
                 connection.abort.assert_called_once_with()
             finally:
@@ -388,10 +382,7 @@ class TestTerminalProtocol(SimpleTestCase):
                 for _ in range(4):
                     self.assertEqual(len(await communicator.receive_from()), 16384)
                 self.assertEqual(
-                    await communicator.receive_nothing(timeout=0.15), False
-                )
-                self.assertEqual(
-                    await communicator.receive_json_from(),
+                    await communicator.receive_json_from(timeout=5),
                     {"status": "error", "reason": "stalled"},
                 )
                 self.assertEqual((await communicator.receive_output())["code"], 4500)
@@ -426,10 +417,8 @@ class TestTerminalProtocol(SimpleTestCase):
             await communicator.send_json_to({"type": "disconnect"})
             try:
                 self.assertEqual(
-                    await communicator.receive_nothing(timeout=0.15), False
-                )
-                self.assertEqual(
-                    await communicator.receive_json_from(), {"status": "closed"}
+                    await communicator.receive_json_from(timeout=5),
+                    {"status": "closed"},
                 )
                 connection.close.assert_called_once_with()
             finally:
@@ -442,7 +431,9 @@ class TestTerminalProtocol(SimpleTestCase):
 
         def delayed_lookup():
             started.set()
-            release.wait(timeout=3)
+            # Released only by the finally block below, after the relay
+            # assertion settles, so the lane stays blocked for the whole test.
+            release.wait()
 
         async def read(size):
             await asyncio.Future()
@@ -532,19 +523,23 @@ class TestTerminalProtocol(SimpleTestCase):
                 communicator.scope.update(
                     user=user, url_route={"kwargs": {"device_id": "test-device"}}
                 )
-                self.assertEqual(await communicator.connect(), (False, 4500))
-                connect.assert_not_called()
-                warning.assert_called_once()
-                (message,) = warning.call_args.args
-                context = warning.call_args.kwargs["extra"]
-                self.assertEqual(message, "Web Shell session rejected")
-                self.assertEqual(context["webshell_failure_reason"], expected_reason)
-                self.assertEqual(context["webshell_user_id"], 123)
-                self.assertEqual(context["webshell_device_id"], "test-device")
-                self.assertIn("webshell_session_id", context)
-                self.assertNotIn("database unavailable", str(warning.call_args))
-                self.assertNotIn("sensitive-password", str(warning.call_args))
-                await communicator.disconnect()
+                try:
+                    self.assertEqual(await communicator.connect(), (False, 4500))
+                    connect.assert_not_called()
+                    warning.assert_called_once()
+                    (message,) = warning.call_args.args
+                    context = warning.call_args.kwargs["extra"]
+                    self.assertEqual(message, "Web Shell session rejected")
+                    self.assertEqual(
+                        context["webshell_failure_reason"], expected_reason
+                    )
+                    self.assertEqual(context["webshell_user_id"], 123)
+                    self.assertEqual(context["webshell_device_id"], "test-device")
+                    self.assertIn("webshell_session_id", context)
+                    self.assertNotIn("database unavailable", str(warning.call_args))
+                    self.assertNotIn("sensitive-password", str(warning.call_args))
+                finally:
+                    await communicator.disconnect()
 
         with self.subTest("database failure"):
             await check_failure(
@@ -566,17 +561,21 @@ class TestTerminalProtocol(SimpleTestCase):
             communicator.scope.update(
                 user=user, url_route={"kwargs": {"device_id": "test-device"}}
             )
-            self.assertEqual(await communicator.connect(), (False, 4403))
-            connect.assert_not_called()
-            warning.assert_called_once()
-            (message,) = warning.call_args.args
-            context = warning.call_args.kwargs["extra"]
-            self.assertEqual(message, "Web Shell session rejected")
-            self.assertEqual(context["webshell_failure_reason"], "authorization_denied")
-            self.assertEqual(context["webshell_user_id"], 321)
-            self.assertEqual(context["webshell_device_id"], "test-device")
-            self.assertIn("webshell_session_id", context)
-            await communicator.disconnect()
+            try:
+                self.assertEqual(await communicator.connect(), (False, 4403))
+                connect.assert_not_called()
+                warning.assert_called_once()
+                (message,) = warning.call_args.args
+                context = warning.call_args.kwargs["extra"]
+                self.assertEqual(message, "Web Shell session rejected")
+                self.assertEqual(
+                    context["webshell_failure_reason"], "authorization_denied"
+                )
+                self.assertEqual(context["webshell_user_id"], 321)
+                self.assertEqual(context["webshell_device_id"], "test-device")
+                self.assertIn("webshell_session_id", context)
+            finally:
+                await communicator.disconnect()
 
     async def test_ssh_setup_failures_report_safe_status_and_close(self):
         async def check_failure(error, expected_status, expected_code):

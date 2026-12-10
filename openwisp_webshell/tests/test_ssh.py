@@ -239,8 +239,11 @@ class TestSSHAdapter(SimpleTestCase):
                 )
             finally:
                 release.set()
-                await first
-                if second is not None:
-                    await second
+                # Settle both probes even if the first one failed, then
+                # propagate the failure so the test still fails.
+                probes = [first] + ([second] if second is not None else [])
+                for result in await asyncio.gather(*probes, return_exceptions=True):
+                    if isinstance(result, BaseException):
+                        raise result
             self.assertEqual(second_started.is_set(), True)
             self.assertEqual(selected.disconnect.call_count, 2)

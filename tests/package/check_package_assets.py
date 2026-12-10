@@ -21,10 +21,39 @@ def single_distribution(pattern):
 
 sdist = single_distribution("*.tar.gz")
 wheel = single_distribution("*.whl")
+vendor_prefix = "openwisp_webshell/static/webshell/vendor/"
+expected_vendor_files = {f"{vendor_prefix}{asset}" for asset in assets}
+
+
+def vendor_files(names):
+    # Archive names may carry a top-level directory (or "./") prefix.
+    files = set()
+    for name in names:
+        index = name.find(vendor_prefix)
+        if index >= 0 and not name.endswith("/"):
+            files.add(name[index:])
+    return files
+
+
 with open_tar(sdist) as archive:
     with ZipFile(wheel) as wheel_archive:
         source_files = set(archive.getnames())
         wheel_files = set(wheel_archive.namelist())
+        # Preparation copies files but never removes them, so a manifest
+        # entry removed after an earlier build would leave an obsolete
+        # vendor file in the next distribution. Reject extras too.
+        # Tar entries for directories have no trailing slash, so filter
+        # to regular files when comparing the vendor file sets.
+        source_vendor = vendor_files(
+            member.name for member in archive.getmembers() if member.isfile()
+        )
+        wheel_vendor = vendor_files(
+            info.filename for info in wheel_archive.infolist() if not info.is_dir()
+        )
+        if source_vendor != expected_vendor_files:
+            raise SystemExit(f"{sdist} vendor files differ from package.json")
+        if wheel_vendor != expected_vendor_files:
+            raise SystemExit(f"{wheel} vendor files differ from package.json")
         for asset in assets:
             relative_path = f"openwisp_webshell/static/webshell/vendor/{asset}"
             source_path = next(

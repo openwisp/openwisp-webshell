@@ -55,6 +55,39 @@ class PackageAssetsTest(unittest.TestCase):
             finally:
                 os.chdir(previous)
 
+    def test_checker_rejects_missing_or_duplicate_distributions(self):
+        check = (
+            Path(__file__).resolve().parents[2]
+            / "tests/package/check_package_assets.py"
+        )
+
+        def run_checker(distribution_names):
+            # Placeholder files are enough: the count check runs before
+            # either archive is opened.
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                dist = root / "dist"
+                dist.mkdir()
+                for name in distribution_names:
+                    (dist / name).touch()
+                shutil.copyfile(Path("package.json"), root / "package.json")
+                previous = Path.cwd()
+                try:
+                    os.chdir(root)
+                    with self.assertRaisesRegex(SystemExit, "exactly one"):
+                        runpy.run_path(str(check))
+                finally:
+                    os.chdir(previous)
+
+        with self.subTest("no source distribution"):
+            run_checker(["package.whl"])
+        with self.subTest("two source distributions"):
+            run_checker(["one.tar.gz", "two.tar.gz", "package.whl"])
+        with self.subTest("no wheel"):
+            run_checker(["package.tar.gz"])
+        with self.subTest("two wheels"):
+            run_checker(["package.tar.gz", "one.whl", "two.whl"])
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
