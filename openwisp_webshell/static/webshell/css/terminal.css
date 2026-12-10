@@ -231,8 +231,9 @@
   display: none;
 }
 #search-input {
-  /* Keep a usable width on narrow terminals; controls wrap to the next line. */
-  flex: 1 0 8rem;
+  /* Prefer a usable width on narrow terminals, but let the input shrink
+     rather than overflow a panel narrower than its basis. Controls wrap. */
+  flex: 1 1 8rem;
   min-width: 0;
   padding: 0.25rem;
   border: 0;
@@ -247,7 +248,9 @@
 }
 #search-result {
   color: var(--body-quiet-color);
-  white-space: nowrap;
+  /* Let long results such as "1 of at least 1000" wrap or shrink instead of
+     pushing the search controls out of a narrow panel. */
+  min-width: 0;
 }
 .webshell #search-panel .webshell-tool {
   padding: 0.35rem;

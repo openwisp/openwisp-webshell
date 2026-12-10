@@ -200,13 +200,14 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
             await server.wait_closed()
 
     async def test_project_routes_reject_untrusted_origin(self):
-        with override_settings(ALLOWED_HOSTS=["127.0.0.1"]):
-            communicator = WebsocketCommunicator(
-                self._routing_with_current_allowed_hosts(),
-                f"/ws/webshell/{self.device.pk}/",
-                headers=[(b"origin", b"https://attacker.invalid")],
-            )
-            self.assertEqual(await communicator.connect(), (False, 1000))
+        # No override: this must hold for the shipped development default,
+        # which must not accept WebSocket origins from arbitrary hosts.
+        communicator = WebsocketCommunicator(
+            self._routing_with_current_allowed_hosts(),
+            f"/ws/webshell/{self.device.pk}/",
+            headers=[(b"origin", b"https://attacker.invalid")],
+        )
+        self.assertEqual(await communicator.connect(), (False, 1000))
 
     async def test_project_routes_require_session_authentication(self):
         with override_settings(ALLOWED_HOSTS=["127.0.0.1"]):

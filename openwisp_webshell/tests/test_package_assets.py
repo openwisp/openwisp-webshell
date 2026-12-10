@@ -55,6 +55,58 @@ class PackageAssetsTest(unittest.TestCase):
             finally:
                 os.chdir(previous)
 
+    def test_checker_rejects_obsolete_vendor_files(self):
+        check = (
+            Path(__file__).resolve().parents[2]
+            / "tests/package/check_package_assets.py"
+        )
+        obsolete = "openwisp_webshell/static/webshell/vendor/xterm/obsolete.js"
+
+        def run_checker(obsolete_in):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                vendor = root / "openwisp_webshell/static/webshell/vendor"
+                vendor.mkdir(parents=True)
+                dist = root / "dist"
+                dist.mkdir()
+                with (
+                    tarfile.open(dist / "package.tar.gz", "w:gz") as source,
+                    ZipFile(dist / "package.whl", "w") as wheel,
+                ):
+                    assets = json.loads(Path("package.json").read_text())[
+                        "staticAssets"
+                    ]
+                    for name in assets:
+                        content = f"current {name}".encode()
+                        destination = vendor / name
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        destination.write_bytes(content)
+                        relative = f"openwisp_webshell/static/webshell/vendor/{name}"
+                        info = tarfile.TarInfo(f"package-1.0/{relative}")
+                        info.size = len(content)
+                        source.addfile(info, io.BytesIO(content))
+                        wheel.writestr(relative, content)
+                    stale_content = b"obsolete"
+                    if obsolete_in == "source":
+                        info = tarfile.TarInfo(f"package-1.0/{obsolete}")
+                        info.size = len(stale_content)
+                        source.addfile(info, io.BytesIO(stale_content))
+                    else:
+                        wheel.writestr(obsolete, stale_content)
+                shutil.copyfile(Path("package.json"), root / "package.json")
+                previous = Path.cwd()
+                try:
+                    os.chdir(root)
+                    with self.assertRaisesRegex(SystemExit, "vendor files differ"):
+                        runpy.run_path(str(check))
+                finally:
+                    os.chdir(previous)
+
+        with self.subTest("obsolete vendor file in source distribution"):
+            run_checker("source")
+        with self.subTest("obsolete vendor file in wheel"):
+            run_checker("wheel")
+
     def test_checker_rejects_missing_or_duplicate_distributions(self):
         check = (
             Path(__file__).resolve().parents[2]

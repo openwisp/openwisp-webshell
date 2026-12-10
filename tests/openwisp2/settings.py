@@ -11,9 +11,10 @@ SHELL = "shell" in sys.argv or "shell_plus" in sys.argv
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379").rstrip("/")
 
 
-# Local development only. Override in local_settings.py for other trusted hosts:
-# a wildcard would let Channels accept WebSocket origins from any host.
-ALLOWED_HOSTS = ["*"]
+# Local development only. Override in local_settings.py for other trusted hosts.
+# A wildcard would let Channels accept WebSocket origins from any host, so
+# keep this list to the hosts used locally and by the test client.
+ALLOWED_HOSTS = ["127.0.0.1", "localhost", "testserver"]
 
 DATABASES = {
     "default": {

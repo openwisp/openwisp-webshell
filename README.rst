@@ -39,11 +39,22 @@ openwisp-webshell
 
 OpenWISP Web Shell adds an interactive SSH terminal to the OpenWISP admin.
 
+.. warning::
+
+    **This build is not ready for production devices.** Controller's
+    preliminary SSH probe accepts unknown host keys, so a device that
+    impersonates a managed device could receive the stored SSH password
+    during that probe. The host key check on the later terminal connection
+    does not protect credentials already sent. Do not enable Web Shell on
+    production devices until Controller provides an approved SSH host
+    identity enrollment and probe policy.
+
 Documentation
 -------------
 
-- `Usage documentation <docs/user/intro.rst>`_
-- `Developer documentation <docs/developer/installation.rst>`_
+- `Usage documentation <https://openwisp.io/docs/stable/webshell/>`_
+- `Developer documentation
+  <https://openwisp.io/docs/stable/webshell/developer/>`_
 
 Contributing
 ------------
