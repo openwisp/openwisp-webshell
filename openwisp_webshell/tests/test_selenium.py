@@ -121,9 +121,14 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         )
 
     def test_search_finds_terminal_output_and_closes_with_escape(self):
-        self.web_driver.execute_async_script(
-            "const done = arguments[0]; terminal.write('OpenWrt router\\r\\nOpenWrt device', done);"
-        )
+        self._start_controlled_socket()
+        self.web_driver.execute_async_script("""
+            const done = arguments[0];
+            testSocket.onmessage({data: new TextEncoder().encode(
+                'OpenWrt router\\r\\nOpenWrt device'
+            ).buffer});
+            testTerminal.write('', done);
+        """)
         self.find_element(By.ID, "search-toggle").click()
         search = self.find_element(By.ID, "search-input")
         search.send_keys("missing")
@@ -143,6 +148,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         )
 
     def test_settings_change_terminal_appearance(self):
+        self._start_controlled_socket()
         self.find_element(By.ID, "settings-toggle").click()
         self.find_element(By.CSS_SELECTOR, '#font-size label:has([value="18"])').click()
         self.find_element(
@@ -151,7 +157,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         Select(self.find_element(By.ID, "color-scheme")).select_by_value("light")
         self.assertEqual(
             self.web_driver.execute_script(
-                "return [terminal.options.fontSize, terminal.options.cursorStyle, "
+                "return [testTerminal.options.fontSize, testTerminal.options.cursorStyle, "
                 "getComputedStyle(document.querySelector('#terminal')).backgroundColor];"
             ),
             [18, "bar", "rgb(255, 255, 255)"],
@@ -159,7 +165,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.find_element(By.ID, "settings-reset").click()
         self.assertEqual(
             self.web_driver.execute_script(
-                "return [terminal.options.fontSize, terminal.options.cursorStyle, "
+                "return [testTerminal.options.fontSize, testTerminal.options.cursorStyle, "
                 "document.getElementById('color-scheme').value];"
             ),
             [14, "block", "dark"],
@@ -184,15 +190,13 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.find_element(By.CSS_SELECTOR, '#fullscreen-toggle[aria-pressed="false"]')
 
     def test_disconnect_confirmation_can_be_cancelled_or_confirmed(self):
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: driver.find_element(By.ID, "connection-state").text
-            == "Connection failed"
-        )
-        # The WSGI live server has no WebSocket endpoint; simulate its ready event.
-        self.web_driver.execute_async_script(
-            "const done = arguments[0]; hasOutput = true; "
-            "terminal.write('Output before disconnect', () => { show('ready', 'Connected'); done(); });"
-        )
+        self._start_controlled_socket()
+        self.web_driver.execute_async_script("""
+            const done = arguments[0];
+            testSocket.onmessage({data: JSON.stringify({status: 'ready'})});
+            testSocket.onmessage({data: new TextEncoder().encode('Output before disconnect').buffer});
+            testTerminal.write('', done);
+        """)
         self.find_element(By.ID, "disconnect").click()
         dialog = self.find_element(By.ID, "disconnect-dialog")
         self.assertEqual(dialog.get_attribute("open"), "true")
@@ -222,18 +226,19 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             ),
             True,
         )
-        self.web_driver.execute_script('show("ended", "SSH session closed")')
+        self.web_driver.execute_script(
+            'testSocket.onmessage({data: JSON.stringify({status: "closed"})})'
+        )
         self.assertEqual(
             self.find_element(By.ID, "placeholder-message").text,
             "Session disconnected. Start a new session to reconnect.",
         )
 
     def test_disconnect_dialog_escape_returns_focus_without_disconnecting(self):
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: driver.find_element(By.ID, "connection-state").text
-            == "Connection failed"
+        self._start_controlled_socket()
+        self.web_driver.execute_script(
+            'testSocket.onmessage({data: JSON.stringify({status: "ready"})})'
         )
-        self.web_driver.execute_script("show('ready', 'Connected')")
         disconnect = self.find_element(By.ID, "disconnect")
         disconnect.click()
         dialog = self.find_element(By.ID, "disconnect-dialog")
@@ -264,7 +269,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
                 close() {}
             };
             try {
-                start();
+                document.getElementById('relaunch').click();
                 slowWarning();
             } finally {
                 window.WebSocket = originalWebSocket;
@@ -287,9 +292,14 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         )
 
     def test_search_reports_a_lower_bound_when_highlight_limit_is_reached(self):
-        self.web_driver.execute_async_script(
-            "const done = arguments[0]; terminal.write('matchword\\r\\n'.repeat(1001), done);"
-        )
+        self._start_controlled_socket()
+        self.web_driver.execute_async_script("""
+            const done = arguments[0];
+            testSocket.onmessage({data: new TextEncoder().encode(
+                'matchword\\r\\n'.repeat(1001)
+            ).buffer});
+            testTerminal.write('', done);
+        """)
         self.find_element(By.ID, "search-toggle").click()
         self.find_element(By.ID, "search-input").send_keys("matchword")
         WebDriverWait(self.web_driver, 10).until(
@@ -445,6 +455,19 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         )
         # The WSGI live server cannot serve WebSockets; keep xterm and the DOM real.
         self.web_driver.execute_script("""
+            // Capture library instances without exposing production internals.
+            window.Terminal = class extends window.Terminal {
+                constructor(options) {
+                    super(options);
+                    window.testTerminal = this;
+                }
+            };
+            window.FitAddon.FitAddon = class extends window.FitAddon.FitAddon {
+                constructor() {
+                    super();
+                    window.testFit = this;
+                }
+            };
             window.WebSocket = class {
                 static OPEN = 1;
                 constructor(url) {
@@ -457,14 +480,14 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
                 send(message) { this.messages.push(JSON.parse(message)); }
                 close() { this.readyState = 3; this.closed = true; }
             };
-            start();
+            document.getElementById('relaunch').click();
         """)
 
     def test_controlled_socket_uses_device_and_disables_input_until_ready(self):
         self._start_controlled_socket()
         self.assertEqual(
             self.web_driver.execute_script(
-                "return [testSocket.url, terminal.options.disableStdin]"
+                "return [testSocket.url, testTerminal.options.disableStdin]"
             ),
             [
                 f"ws://{self.live_server_url.split('://', 1)[1]}"
@@ -476,14 +499,15 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             'testSocket.onmessage({data: JSON.stringify({status: "ready"})})'
         )
         self.assertEqual(
-            self.web_driver.execute_script("return terminal.options.disableStdin"),
+            self.web_driver.execute_script("return testTerminal.options.disableStdin"),
             False,
         )
         self.web_driver.execute_script(
             'testSocket.onmessage({data: JSON.stringify({status: "closed"})})'
         )
         self.assertEqual(
-            self.web_driver.execute_script("return terminal.options.disableStdin"), True
+            self.web_driver.execute_script("return testTerminal.options.disableStdin"),
+            True,
         )
         self.assertEqual(
             self.find_element(By.ID, "relaunch").get_attribute("textContent"), "Connect"
@@ -493,7 +517,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self._start_controlled_socket()
         self.web_driver.execute_script(
             'testSocket.onmessage({data: JSON.stringify({status: "ready"})});'
-            'terminal.paste("🙂".repeat(8193));'
+            'testTerminal.paste("🙂".repeat(8193));'
         )
         self.assertEqual(
             self.web_driver.execute_script(
@@ -514,7 +538,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             const done = arguments[0];
             testSocket.onmessage({data: JSON.stringify({status: "ready"})});
             testSocket.onmessage({data: new TextEncoder().encode("old output").buffer});
-            terminal.write("", done);
+            testTerminal.write("", done);
         """)
         self.web_driver.execute_script(
             'testSocket.onmessage({data: JSON.stringify({status: "closed"})})'
@@ -522,12 +546,12 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.assertIn(
             "Previous terminal output", self.find_element(By.ID, "status").text
         )
-        self.web_driver.execute_script("window.previousTerminal = terminal")
+        self.web_driver.execute_script("window.previousTerminal = testTerminal")
         self.find_element(By.ID, "relaunch").click()
         self.assertEqual(
             self.web_driver.execute_script(
-                "return [terminal === previousTerminal, terminal.options.fontSize, "
-                "terminal.buffer.active.getLine(0).translateToString(true)]"
+                "return [testTerminal === previousTerminal, testTerminal.options.fontSize, "
+                "testTerminal.buffer.active.getLine(0).translateToString(true)]"
             ),
             [False, 18, ""],
         )
@@ -538,7 +562,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             const done = arguments[0];
             testSocket.onmessage({data: JSON.stringify({status: "ready"})});
             testSocket.onmessage({data: new TextEncoder().encode("device output").buffer});
-            terminal.write("", done);
+            testTerminal.write("", done);
         """)
         self.find_element(By.ID, "disconnect").click()
         self.web_driver.execute_script(
@@ -584,7 +608,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
     def test_terminal_resize_is_clamped_before_sending(self):
         self._start_controlled_socket()
         self.web_driver.execute_script("""
-            fit.proposeDimensions = () => ({cols: 720, rows: 240});
+            testFit.proposeDimensions = () => ({cols: 720, rows: 240});
             testSocket.onmessage({data: JSON.stringify({status: "ready"})});
         """)
         self.assertEqual(
@@ -594,12 +618,15 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             [{"type": "resize", "cols": 500, "rows": 200}],
         )
         self.assertEqual(
-            self.web_driver.execute_script("return [terminal.cols, terminal.rows]"),
+            self.web_driver.execute_script(
+                "return [testTerminal.cols, testTerminal.rows]"
+            ),
             [500, 200],
         )
 
     def test_ready_connection_cancels_slow_warning(self):
         self._start_controlled_socket()
+        self.find_element(By.ID, "disconnect").click()
         result = self.web_driver.execute_script("""
             const originalSetTimeout = window.setTimeout;
             const originalClearTimeout = window.clearTimeout;
@@ -613,7 +640,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
                 if (timer === 12345) cancelled = true;
             };
             try {
-                start();
+                document.getElementById('relaunch').click();
                 testSocket.onmessage({data: JSON.stringify({status: "ready"})});
                 warning();
                 return [cancelled, document.getElementById("connection-state").textContent];
@@ -629,7 +656,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.web_driver.execute_script("""
             testSocket.onmessage({data: JSON.stringify({status: "ready"})});
             testSocket.bufferedAmount = 65536;
-            terminal.paste("show version");
+            testTerminal.paste("show version");
         """)
         self.assertEqual(
             self.web_driver.execute_script(
@@ -648,7 +675,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         result = self.web_driver.execute_script("""
             testSocket.onmessage({data: JSON.stringify({status: "ready"})});
             let writeCallback;
-            terminal.write = (data, callback) => {
+            testTerminal.write = (data, callback) => {
                 writeCallback = callback;
             };
             const output = new TextEncoder().encode("A🙂");

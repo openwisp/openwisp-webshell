@@ -12,10 +12,15 @@
 
 {% block extrahead %}
   {{ block.super }}
+  {# Notifications may load jQuery; the terminal also needs it without the widget. #}
+  {% if 'jquery' not in block.super %}
+    <script src="{% static 'admin/js/vendor/jquery/jquery.min.js' %}"></script>
+    <script src="{% static 'admin/js/jquery.init.js' %}"></script>
+  {% endif %}
   <script defer src="{% static 'webshell/vendor/xterm/lib/xterm.js' %}"></script>
   <script defer src="{% static 'webshell/vendor/addon-fit/lib/addon-fit.js' %}"></script>
   <script defer src="{% static 'webshell/vendor/addon-search/lib/addon-search.js' %}"></script>
-  <script defer src="{% static 'webshell/js/terminal.js' %}?v=terminal-layout-21"></script>
+  <script defer src="{% static 'webshell/js/terminal.js' %}?v=terminal-jquery-1"></script>
 {% endblock %}
 
 {% block bodyclass %}webshell{% endblock %}

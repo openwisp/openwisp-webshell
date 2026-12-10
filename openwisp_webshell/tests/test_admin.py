@@ -2,9 +2,10 @@
 
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib import admin
 from django.db import connection
-from django.test import Client, RequestFactory, TestCase
+from django.test import Client, RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -125,6 +126,12 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         response = self.client.post(url)
         self.assertContains(response, 'id="openwisp_notifications"')
         self.assertContains(response, "openwisp-notifications/js/notifications.js")
+        self.assertContains(response, "admin/js/vendor/jquery/jquery.min.js", count=1)
+        self.assertContains(response, "admin/js/jquery.init.js", count=1)
+        self.assertLess(
+            response.content.index(b"admin/js/jquery.init.js"),
+            response.content.index(b"webshell/js/terminal.js"),
+        )
 
     def test_device_action_extends_controller_device_template(self):
         self._create_device_connection(
@@ -369,3 +376,22 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         self.client.force_login(self.user)
         response = self.client.get(reverse("admin:config_device_changelist"))
         self.assertContains(response, "webshell-changelist-button")
+
+    # Recompile templates so they use the patched notification filter.
+    @override_settings(TEMPLATES=settings.TEMPLATES)
+    @patch.dict(
+        "openwisp_notifications.templatetags.notification_tags.register.filters",
+        {"should_load_notifications_widget": lambda request: False},
+    )
+    def test_terminal_loads_jquery_without_the_notifications_widget(self):
+        self.client.force_login(self.user)
+        response = self.client.get(
+            reverse("admin:config_device_open_terminal", args=[self.device.pk])
+        )
+        self.assertNotContains(response, 'id="openwisp_notifications"')
+        self.assertContains(response, "admin/js/vendor/jquery/jquery.min.js", count=1)
+        self.assertContains(response, "admin/js/jquery.init.js", count=1)
+        self.assertLess(
+            response.content.index(b"admin/js/jquery.init.js"),
+            response.content.index(b"webshell/js/terminal.js"),
+        )
