@@ -93,7 +93,6 @@ If instructions conflict, repository config and CI workflows win first, official
 - Preserve Django session authentication and active-user checks at both HTTP and WebSocket entry points.
 - Validate WebSocket origins with Channels' `AllowedHostsOriginValidator` against Django `ALLOWED_HOSTS`, matching Controller. It checks hostnames and rejects a missing `Origin` unless `ALLOWED_HOSTS` contains `*`, so preserve Django session authentication, active-user checks, and object/organization authorization at both HTTP and WebSocket entry points. Keep production `ALLOWED_HOSTS` restricted to trusted hostnames. Do not accept client-supplied SSH destinations, credentials, or connection identifiers as authority.
 - Resolve SSH credentials and destinations through Controller. Do not log terminal input, device output, passwords, or private keys.
-- Do not enable this build for production devices until Controller provides an approved SSH host-identity enrollment and probe policy. The preliminary Controller probe currently accepts unknown host keys, so final-connection verification alone does not protect credentials.
 
 ## Troubleshooting
 
