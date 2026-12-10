@@ -143,10 +143,14 @@ class PackageAssetsTest(unittest.TestCase):
         # Distinct fixture bytes prove preparation and both builds use Yarn's files.
         installed = self.root / "node_modules"
         assets = json.loads((self.root / "package.json").read_text())["staticAssets"]
+        terminal_script = "// xterm fixture\n//# sourceMappingURL=xterm.js.map\n"
         for name in assets.values():
             destination = installed / name
             destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_text(f"installed dependency: {name}")
+            if name == "@xterm/xterm/lib/xterm.js":
+                destination.write_text(terminal_script)
+            else:
+                destination.write_text(f"installed dependency: {name}")
         preparation = subprocess.run(
             ["node", "scripts/prepare-assets.cjs"],
             cwd=self.root,
@@ -214,6 +218,8 @@ class PackageAssetsTest(unittest.TestCase):
                     import django
                     django.setup()
                     from django.contrib.staticfiles.finders import AppDirectoriesFinder
+                    from django.core.management import call_command
+                    from django.test import override_settings
                     import openwisp_webshell
                     import openwisp_webshell.admin
                     import openwisp_webshell.apps
@@ -238,12 +244,28 @@ class PackageAssetsTest(unittest.TestCase):
                     )
                     assert asset, 'Installed wheel is missing the terminal library'
                     assert Path(asset).is_relative_to(installed), 'Asset found outside the installed wheel'
-                    assert Path(asset).read_text() == (
-                        'installed dependency: @xterm/xterm/lib/xterm.js'
-                    ), 'Installed wheel contains stale terminal bytes'
+                    assert Path(asset).read_text() == sys.argv[3], (
+                        'Installed wheel contains stale terminal bytes'
+                    )
+
+                    # Check only vendor files; app CSS also references OpenWISP admin assets.
+                    with override_settings(
+                        STATICFILES_DIRS=[(
+                            'webshell/vendor', installed / 'openwisp_webshell/static/webshell/vendor'
+                        )],
+                        STATICFILES_FINDERS=['django.contrib.staticfiles.finders.FileSystemFinder'],
+                        STATIC_ROOT=Path.cwd() / 'collected',
+                        STORAGES={
+                            'staticfiles': {
+                                'BACKEND': 'openwisp_utils.storage.CompressStaticFilesStorage',
+                            },
+                        },
+                    ):
+                        call_command('collectstatic', interactive=False, verbosity=0)
                     """),
                 str(installation),
                 str(Path(__file__).resolve().parents[2] / "tests"),
+                terminal_script,
             ],
             cwd=self.root / "dist",
             capture_output=True,

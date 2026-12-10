@@ -468,9 +468,14 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
                     window.testFit = this;
                 }
             };
+            const NativeWebSocket = window.WebSocket;
             window.WebSocket = class {
                 static OPEN = 1;
-                constructor(url) {
+                constructor(url, protocols) {
+                    // Notification reconnects must not replace the terminal test socket.
+                    if (!new URL(url, location.href).pathname.startsWith('/ws/webshell/')) {
+                        return new NativeWebSocket(url, protocols);
+                    }
                     this.url = url;
                     this.readyState = 1;
                     this.bufferedAmount = 0;
@@ -691,6 +696,22 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         """)
         # "A🙂" is two characters but five UTF-8 bytes.
         self.assertEqual(result, [[], [{"type": "ack", "bytes": 5}]])
+
+    def test_notification_socket_does_not_replace_controlled_terminal_socket(self):
+        self._start_controlled_socket()
+        result = self.web_driver.execute_script("""
+            const terminalSocket = testSocket;
+            const notificationSocket = new WebSocket(
+                `ws://${location.host}/ws/notification/`
+            );
+            notificationSocket.close();
+            return testSocket === terminalSocket;
+        """)
+        self.assertEqual(
+            result,
+            True,
+            "Notification reconnects must not replace the controlled terminal socket.",
+        )
 
 
 @tag("selenium_tests", "ssh_e2e")

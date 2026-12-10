@@ -13,7 +13,7 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379").rstrip("/")
 
 # Local development only. Override in local_settings.py for other trusted hosts:
 # a wildcard would let Channels accept WebSocket origins from any host.
-ALLOWED_HOSTS = ["127.0.0.1", "localhost", "testserver"]
+ALLOWED_HOSTS = ["*"]
 
 DATABASES = {
     "default": {

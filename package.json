@@ -17,6 +17,9 @@
     "addon-fit/lib/addon-fit.js": "@xterm/addon-fit/lib/addon-fit.js",
     "addon-fit/LICENSE": "@xterm/addon-fit/LICENSE",
     "addon-search/lib/addon-search.js": "@xterm/addon-search/lib/addon-search.js",
-    "addon-search/LICENSE": "@xterm/addon-search/LICENSE"
+    "addon-search/LICENSE": "@xterm/addon-search/LICENSE",
+    "xterm/lib/xterm.js.map": "@xterm/xterm/lib/xterm.js.map",
+    "addon-fit/lib/addon-fit.js.map": "@xterm/addon-fit/lib/addon-fit.js.map",
+    "addon-search/lib/addon-search.js.map": "@xterm/addon-search/lib/addon-search.js.map"
   }
 }
