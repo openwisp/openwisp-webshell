@@ -16,13 +16,16 @@ import asyncssh
 from channels.db import database_sync_to_async
 from channels.exceptions import StopConsumer
 from channels.generic.websocket import AsyncWebsocketConsumer
+from django.conf import settings
 from django.db import DatabaseError
+from swapper import load_model
 
 from openwisp_controller.connection.exceptions import NoWorkingDeviceConnectionError
 
 from ..permissions import has_webshell_permission
-from ..ssh import Device, connect_to_device
 
+Device = load_model("config", "Device")
+DeviceConnection = load_model("connection", "DeviceConnection")
 logger = logging.getLogger(__name__)
 
 # Standard WebSocket close code (RFC 6455).
@@ -40,6 +43,47 @@ def authorize(user, device_id):
         return has_webshell_permission(user, Device.objects.get(pk=device_id))
     except Device.DoesNotExist:
         return False
+
+
+@database_sync_to_async
+def get_connection_parameters(device_id):
+    """Get SSH parameters from a working connection selected by Controller."""
+    device = Device.objects.get(pk=device_id)
+    connection = DeviceConnection.get_working_connection(device)
+    try:
+        params = connection.get_params()
+        transport = connection.connector_instance.shell.get_transport()
+        host, port = transport.sock.getpeername()[:2]
+        return str(host), int(port), params
+    finally:
+        connection.disconnect()
+
+
+async def connect_to_device(device_id):
+    host, port, params = await get_connection_parameters(device_id)
+    options = {
+        "host": host,
+        "port": port,
+        "username": params["username"],
+        # Never try the developer's agent or default private-key files.
+        # AsyncSSH loads default keypairs for an empty client_keys list,
+        # so password sessions must pass None instead.
+        "agent_path": None,
+        "client_keys": None,
+        "config": None,
+        "known_hosts": getattr(settings, "OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE", None),
+        "connect_timeout": params.get("timeout", 10),
+        "login_timeout": params.get("timeout", 10),
+        "keepalive_interval": 30,
+        "window": 262144,
+    }
+    if params.get("key"):
+        options["client_keys"] = [
+            asyncssh.import_private_key(params["key"], params.get("passphrase"))
+        ]
+    else:
+        options["password"] = params.get("password")
+    return await asyncssh.connect(**options)
 
 
 class TerminalConsumer(AsyncWebsocketConsumer):
@@ -205,6 +249,7 @@ class TerminalConsumer(AsyncWebsocketConsumer):
             if not isinstance(message, dict):
                 raise ValueError
             kind = message.get("type")
+            # Browser acknowledgements allow the server to send more terminal output.
             if kind == "ack" and set(message) == {"type", "bytes"}:
                 self._handle_ack_msg(message)
             elif kind == "resize" and set(message) == {"type", "cols", "rows"}:

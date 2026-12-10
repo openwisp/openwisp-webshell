@@ -1,23 +1,248 @@
-"""Exercise the native terminal protocol without requiring external SSH servers."""
+"""Exercise WebSocket authorization, the terminal protocol, and SSH integration."""
 
 import asyncio
 import threading
+from importlib import reload
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 import asyncssh
-from asgiref.sync import sync_to_async
+from asgiref.sync import async_to_sync, sync_to_async
 from channels.layers import get_channel_layer
 from channels.testing import WebsocketCommunicator
+from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.db import DatabaseError
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase, TransactionTestCase, override_settings
+from openwisp2 import routing
 from redis.exceptions import ConnectionError as RedisConnectionError
 
+from openwisp_controller.connection import settings as connection_settings
 from openwisp_controller.connection.exceptions import NoWorkingDeviceConnectionError
+from openwisp_controller.connection.models import Credentials, DeviceConnection
+from openwisp_controller.connection.tests.utils import CreateConnectionsMixin
 from openwisp_webshell.channels import consumers
-from openwisp_webshell.channels.consumers import TerminalConsumer
+from openwisp_webshell.channels.consumers import TerminalConsumer, authorize
 from openwisp_webshell.channels.routing import get_routes
+
+
+class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
+    # Default permission groups come from migrations and are needed after flush.
+    serialized_rollback = True
+
+    def setUp(self):
+        self.org = self._get_org()
+        self.device = self._create_device(organization=self.org, last_ip=None)
+        self.user = self._create_admin(username="native-admin")
+
+    def test_organization_manager_is_allowed(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), True)
+
+    def test_manager_socket_for_unmanaged_device_is_rejected_by_route(self):
+        unmanaged_org = self._create_org(name="Unmanaged", slug="unmanaged")
+        unmanaged_device = self._create_device(
+            organization=unmanaged_org, mac_address="00:11:22:33:44:88"
+        )
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        self.assertEqual(async_to_sync(authorize)(manager, unmanaged_device.pk), False)
+        self.client.force_login(manager)
+        cookie = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        async_to_sync(self._assert_unmanaged_socket_rejected)(
+            unmanaged_device.pk, cookie
+        )
+
+    async def _assert_unmanaged_socket_rejected(self, device_pk, cookie):
+        communicator = WebsocketCommunicator(
+            routing.application,
+            f"/ws/webshell/{device_pk}/",
+            headers=[
+                (b"origin", b"http://127.0.0.1:8001"),
+                (b"cookie", cookie.OutputString().split(";", 1)[0].encode()),
+            ],
+        )
+        with patch("openwisp_webshell.channels.consumers.connect_to_device") as connect:
+            try:
+                self.assertEqual(await communicator.connect(), (False, 4403))
+                connect.assert_not_called()
+            finally:
+                await communicator.disconnect()
+
+    def _routing_with_current_allowed_hosts(self):
+        # Reloading captures the overridden ALLOWED_HOSTS in the origin
+        # validator. Restore the original application afterwards so later
+        # tests in this process are not left with the narrowed hosts.
+        self.addCleanup(setattr, routing, "application", routing.application)
+        return reload(routing).application
+
+    async def test_socket_without_origin_is_rejected(self):
+        with override_settings(ALLOWED_HOSTS=["127.0.0.1"]):
+            # The origin validator captures ALLOWED_HOSTS when routing is loaded.
+            communicator = WebsocketCommunicator(
+                self._routing_with_current_allowed_hosts(),
+                f"/ws/webshell/{self.device.pk}/",
+            )
+            connected, code = await communicator.connect()
+            self.assertEqual((connected, code), (False, 1000))
+
+    async def test_allowed_host_origin_ignores_scheme_and_port(self):
+        with override_settings(ALLOWED_HOSTS=["127.0.0.1"]):
+            communicator = WebsocketCommunicator(
+                self._routing_with_current_allowed_hosts(),
+                f"/ws/webshell/{self.device.pk}/",
+                headers=[(b"origin", b"https://127.0.0.1:8003")],
+            )
+            # The 4403 close frame does not end the consumer; disconnect it.
+            try:
+                connected, code = await communicator.connect()
+                self.assertEqual((connected, code), (False, 4403))
+            finally:
+                await communicator.disconnect()
+
+    @override_settings(OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE=None)
+    def test_real_controller_probe_and_pty_exit_preserves_final_output(self):
+        self.client.force_login(self.user)
+        cookie = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        # Controller's Paramiko connector must not try the developer's SSH keys.
+        with (
+            TemporaryDirectory() as home,
+            patch.dict("os.environ", {"HOME": home, "SSH_AUTH_SOCK": ""}),
+        ):
+            async_to_sync(self._exercise_real_ssh)(cookie)
+
+    async def _exercise_real_ssh(self, cookie):
+        password = "isolated-test-password"
+        disconnected = asyncio.Queue()
+        output = ("└ OpenWISP 🙂\r\n".encode() * 5000) + b"finished\r\n"
+
+        class SSHServer(asyncssh.SSHServer):
+            def password_auth_supported(self):
+                return True
+
+            def validate_password(self, username, supplied_password):
+                return username == "test-user" and supplied_password == password
+
+            def connection_lost(self, error):
+                disconnected.put_nowait(error)
+
+        async def run_shell(process):
+            self.assertEqual(process.term_type, "xterm-256color")
+            self.assertEqual(await process.stdin.readexactly(4), b"bye\r")
+            process.stdout.write(output)
+            process.exit(7)
+
+        server = await asyncssh.create_server(
+            SSHServer,
+            "127.0.0.1",
+            0,
+            server_host_keys=[asyncssh.generate_private_key("ssh-ed25519")],
+            process_factory=run_shell,
+            encoding=None,
+        )
+        try:
+            await type(self.device).objects.filter(pk=self.device.pk).aupdate(
+                management_ip="127.0.0.1"
+            )
+            credential = await Credentials.objects.acreate(
+                organization=self.org,
+                name="Loopback fixture",
+                connector="openwisp_controller.connection.connectors.ssh.Ssh",
+                auto_add=False,
+                params={
+                    "username": "test-user",
+                    "password": password,
+                    "port": server.get_port(),
+                },
+            )
+            connection = await DeviceConnection.objects.acreate(
+                device=self.device,
+                credentials=credential,
+                enabled=True,
+                update_strategy=connection_settings.CONFIG_UPDATE_MAPPING[
+                    "netjsonconfig.OpenWrt"
+                ],
+            )
+            socket = WebsocketCommunicator(
+                routing.application,
+                f"/ws/webshell/{self.device.pk}/",
+                headers=[
+                    (b"origin", b"http://127.0.0.1:8001"),
+                    (b"cookie", cookie.OutputString().split(";", 1)[0].encode()),
+                ],
+            )
+            try:
+                self.assertEqual((await socket.connect())[0], True)
+                status = await socket.receive_json_from(10)
+                await connection.arefresh_from_db()
+                self.assertEqual(status, {"status": "ready"}, connection.failure_reason)
+                self.assertEqual(connection.is_working, True)
+                await socket.send_json_to({"type": "input", "data": "bye\r"})
+                received = bytearray()
+                while len(received) < len(output):
+                    data = await socket.receive_from(timeout=5)
+                    self.assertIsInstance(data, bytes)
+                    received.extend(data)
+                    await socket.send_json_to({"type": "ack", "bytes": len(data)})
+                self.assertEqual(received, output)
+                self.assertEqual(await socket.receive_json_from(), {"status": "closed"})
+                self.assertEqual((await socket.receive_output())["code"], 1000)
+                await asyncio.wait_for(disconnected.get(), timeout=1)
+                await asyncio.wait_for(disconnected.get(), timeout=1)
+            finally:
+                await socket.disconnect()
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    async def test_project_routes_reject_untrusted_origin(self):
+        with override_settings(ALLOWED_HOSTS=["127.0.0.1"]):
+            communicator = WebsocketCommunicator(
+                self._routing_with_current_allowed_hosts(),
+                f"/ws/webshell/{self.device.pk}/",
+                headers=[(b"origin", b"https://attacker.invalid")],
+            )
+            self.assertEqual(await communicator.connect(), (False, 1000))
+
+    async def test_project_routes_require_session_authentication(self):
+        with override_settings(ALLOWED_HOSTS=["127.0.0.1"]):
+            communicator = WebsocketCommunicator(
+                self._routing_with_current_allowed_hosts(),
+                f"/ws/webshell/{self.device.pk}/",
+                headers=[(b"origin", b"http://127.0.0.1")],
+            )
+            try:
+                self.assertEqual(await communicator.connect(), (False, 4403))
+            finally:
+                await communicator.disconnect()
+
+    async def test_missing_device_socket_is_rejected_without_connecting_to_ssh(self):
+        communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
+        communicator.scope.update(
+            user=self.user, url_route={"kwargs": {"device_id": uuid4()}}
+        )
+        with patch("openwisp_webshell.channels.consumers.connect_to_device") as connect:
+            try:
+                self.assertEqual(await communicator.connect(), (False, 4403))
+                connect.assert_not_called()
+            finally:
+                await communicator.disconnect()
+
+    def test_superuser_can_open_socket(self):
+        self.assertEqual(async_to_sync(authorize)(self.user, self.device.pk), True)
+
+    def test_staff_manager_without_change_permission_cannot_open_socket(self):
+        manager = self._create_user(is_staff=True)
+        self._create_org_user(user=manager, organization=self.org, is_admin=True)
+        self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), False)
+
+    def test_deactivated_device_socket_is_rejected(self):
+        self.device.deactivate()
+        self.assertEqual(async_to_sync(authorize)(self.user, self.device.pk), False)
 
 
 class TestTerminalProtocol(SimpleTestCase):

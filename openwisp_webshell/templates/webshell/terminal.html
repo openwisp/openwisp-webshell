@@ -7,7 +7,7 @@
   {{ block.super }}
   <link rel="stylesheet" href="{% static 'webshell/vendor/xterm/css/xterm.css' %}" />
   {# Keep cached styles and scripts in sync with the terminal markup. #}
-  <link rel="stylesheet" href="{% static 'webshell/terminal.css' %}?v=terminal-layout-20" />
+  <link rel="stylesheet" href="{% static 'webshell/css/terminal.css' %}?v=terminal-layout-21" />
 {% endblock %}
 
 {% block extrahead %}
@@ -15,7 +15,7 @@
   <script defer src="{% static 'webshell/vendor/xterm/lib/xterm.js' %}"></script>
   <script defer src="{% static 'webshell/vendor/addon-fit/lib/addon-fit.js' %}"></script>
   <script defer src="{% static 'webshell/vendor/addon-search/lib/addon-search.js' %}"></script>
-  <script defer src="{% static 'webshell/terminal.js' %}?v=terminal-layout-20"></script>
+  <script defer src="{% static 'webshell/js/terminal.js' %}?v=terminal-layout-21"></script>
 {% endblock %}
 
 {% block bodyclass %}webshell{% endblock %}
@@ -45,9 +45,9 @@
     <div class="webshell-actions">
       <button id="disconnect" class="button" type="button"{% if not autostart %} hidden{% endif %}>{% if autostart %}{% translate "Cancel" %}{% else %}{% translate "Disconnect" %}{% endif %}</button>
       <button id="relaunch" class="button webshell-action" type="button"{% if autostart %} hidden{% endif %} data-start-session="{% translate 'Start session' %}" data-connect="{% translate 'Connect' %}" data-retry="{% translate 'Retry' %}">{% translate "Start session" %}</button>
-      <button id="search-toggle" class="button webshell-tool" type="button" aria-controls="search-panel" aria-expanded="false" title="{% translate 'Search terminal output' %}"><svg class="webshell-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg><span class="webshell-tool-label">{% translate "Search terminal output" %}</span></button>
+      <button id="search-toggle" class="button webshell-tool" type="button" aria-controls="search-panel" aria-expanded="false" title="{% translate 'Search terminal output' %}"><span class="webshell-icon webshell-icon-search" aria-hidden="true"></span><span class="webshell-tool-label">{% translate "Search terminal output" %}</span></button>
       <div class="webshell-settings">
-        <button id="settings-toggle" class="button webshell-tool" type="button" aria-controls="settings-panel" aria-expanded="false" title="{% translate 'Terminal settings' %}"><svg class="webshell-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10m4 0h2M4 17h2m4 0h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span class="webshell-tool-label">{% translate "Terminal settings" %}</span></button>
+        <button id="settings-toggle" class="button webshell-tool" type="button" aria-controls="settings-panel" aria-expanded="false" title="{% translate 'Terminal settings' %}"><span class="webshell-icon webshell-icon-settings" aria-hidden="true"></span><span class="webshell-tool-label">{% translate "Terminal settings" %}</span></button>
         <div id="settings-panel" class="webshell-popover" hidden>
           <div class="webshell-settings-heading"><strong>{% translate "Terminal settings" %}</strong><button id="settings-reset" type="button">{% translate "Reset to defaults" %}</button></div>
           <fieldset id="font-size" class="webshell-segments">
@@ -72,7 +72,7 @@
       </div>
       <button id="fullscreen-toggle" class="button webshell-tool" type="button" hidden aria-pressed="false" title="{% translate 'Fullscreen' %}"
         data-enter="{% translate 'Fullscreen' %}" data-exit="{% translate 'Exit fullscreen' %}"
-        data-error="{% translate 'Fullscreen is unavailable.' %}"><svg class="webshell-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5M20 15v5h-5M9 20H4v-5"/></svg><span id="fullscreen-label" class="webshell-tool-label">{% translate "Fullscreen" %}</span></button>
+        data-error="{% translate 'Fullscreen is unavailable.' %}"><span class="webshell-icon webshell-icon-fullscreen" aria-hidden="true"></span><span id="fullscreen-label" class="webshell-tool-label">{% translate "Fullscreen" %}</span></button>
     </div>
   </div>
   <dialog id="disconnect-dialog" aria-labelledby="disconnect-title" aria-describedby="disconnect-description">
@@ -112,18 +112,18 @@
   <div class="webshell-terminal">
     <div id="search-panel" hidden role="search">
       <label class="webshell-tool-label" for="search-input">{% translate "Search terminal output" %}</label>
-      <svg class="webshell-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg>
+      <span class="webshell-icon webshell-icon-search" aria-hidden="true"></span>
       <input id="search-input" type="search" autocomplete="off" />
     <span id="search-result" role="status" data-no-matches="{% translate 'No matches' %}" data-match-count="{% translate '{current} of {total}' %}" data-matches="{% translate '{total} matches' %}" data-match-limit="{% translate '{current} of at least {total}' %}" data-matches-limit="{% translate 'At least {total} matches' %}"></span>
-      <button id="search-previous" class="button webshell-tool" type="button" title="{% translate 'Previous match' %}" aria-label="{% translate 'Previous match' %}"><svg class="webshell-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
-      <button id="search-next" class="button webshell-tool" type="button" title="{% translate 'Next match' %}" aria-label="{% translate 'Next match' %}"><svg class="webshell-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-      <button id="search-close" class="button webshell-tool" type="button" title="{% translate 'Close search' %}" aria-label="{% translate 'Close search' %}"><svg class="webshell-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      <button id="search-previous" class="button webshell-tool" type="button" title="{% translate 'Previous match' %}" aria-label="{% translate 'Previous match' %}"><span class="webshell-icon webshell-icon-up" aria-hidden="true"></span></button>
+      <button id="search-next" class="button webshell-tool" type="button" title="{% translate 'Next match' %}" aria-label="{% translate 'Next match' %}"><span class="webshell-icon webshell-icon-down" aria-hidden="true"></span></button>
+      <button id="search-close" class="button webshell-tool" type="button" title="{% translate 'Close search' %}" aria-label="{% translate 'Close search' %}"><span class="webshell-icon webshell-icon-close" aria-hidden="true"></span></button>
     </div>
     <div id="terminal" data-device-id="{{ device.pk }}"></div>
     <div id="terminal-placeholder" class="webshell-placeholder" aria-hidden="true"
       data-connecting="{% translate 'Connecting to the device...' %}"
       data-empty="{% translate 'No active SSH session. Start a session when ready.' %}"
-      data-disconnected="{% translate 'Session disconnected. Start a new session to reconnect.' %}"><div id="terminal-loader" class="ow-loading-spinner" hidden></div><svg id="terminal-placeholder-icon" class="webshell-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></svg><span id="placeholder-message">{% if autostart %}{% translate "Connecting to the device..." %}{% else %}{% translate "No active SSH session. Start a session when ready." %}{% endif %}</span></div>
+      data-disconnected="{% translate 'Session disconnected. Start a new session to reconnect.' %}"><div id="terminal-loader" class="ow-loading-spinner" hidden></div><span id="terminal-placeholder-icon" class="webshell-icon webshell-icon-terminal" aria-hidden="true"></span><span id="placeholder-message">{% if autostart %}{% translate "Connecting to the device..." %}{% else %}{% translate "No active SSH session. Start a session when ready." %}{% endif %}</span></div>
   </div>
 </div>
 {% endblock %}

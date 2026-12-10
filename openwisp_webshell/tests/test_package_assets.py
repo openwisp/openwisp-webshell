@@ -250,6 +250,20 @@ class PackageAssetsTest(unittest.TestCase):
             text=True,
         )
         self.assertEqual(discovery.returncode, 0, discovery.stdout + discovery.stderr)
+        expected_webshell_assets = {
+            "openwisp_webshell/static/webshell/css/changelist.css",
+            "openwisp_webshell/static/webshell/css/terminal.css",
+            "openwisp_webshell/static/webshell/js/changelist.js",
+            "openwisp_webshell/static/webshell/js/terminal.js",
+            "openwisp_webshell/static/webshell/images/icons/icon-terminal.svg",
+            "openwisp_webshell/static/webshell/images/icons/search.svg",
+            "openwisp_webshell/static/webshell/images/icons/settings.svg",
+            "openwisp_webshell/static/webshell/images/icons/fullscreen.svg",
+            "openwisp_webshell/static/webshell/images/icons/chevron-up.svg",
+            "openwisp_webshell/static/webshell/images/icons/chevron-down.svg",
+            "openwisp_webshell/static/webshell/images/icons/close.svg",
+            "openwisp_webshell/static/webshell/images/icons/terminal-placeholder.svg",
+        }
         with tarfile.open(next((self.root / "dist").glob("*.tar.gz"))) as archive:
             source_files = {
                 name.split("/", 1)[1] for name in archive.getnames() if "/" in name
@@ -260,8 +274,10 @@ class PackageAssetsTest(unittest.TestCase):
             self.assertNotIn("scripts/prepare-assets.cjs", source_files)
             self.assertNotIn("yarn.lock", source_files)
             self.assertIn("package.json", source_files)
+            self.assertEqual(expected_webshell_assets - source_files, set())
         with ZipFile(wheel) as archive:
             wheel_files = archive.namelist()
+            self.assertEqual(expected_webshell_assets - set(wheel_files), set())
             self.assertNotIn("scripts/prepare-assets.cjs", wheel_files)
             self.assertNotIn("yarn.lock", wheel_files)
 

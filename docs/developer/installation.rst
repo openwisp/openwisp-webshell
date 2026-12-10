@@ -132,7 +132,7 @@ path to ``./runtests``:
 
 .. code-block:: shell
 
-    ./runtests openwisp_webshell.tests.test_terminal.TestTerminalProtocol --exclude-tag=selenium_tests
+    ./runtests openwisp_webshell.tests.test_websockets.TestTerminalProtocol --exclude-tag=selenium_tests
 
 The browser-to-SSH end-to-end test is disabled by default. To run it,
 start the disposable, loopback-only SSH container with Docker Compose and

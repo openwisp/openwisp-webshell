@@ -9,7 +9,10 @@ from unittest.mock import AsyncMock, Mock, patch
 import asyncssh
 from django.test import SimpleTestCase, override_settings
 
-from openwisp_webshell.ssh import connect_to_device, get_connection_parameters
+from openwisp_webshell.channels.consumers import (
+    connect_to_device,
+    get_connection_parameters,
+)
 
 
 class TestSSHAdapter(SimpleTestCase):
@@ -24,9 +27,11 @@ class TestSSHAdapter(SimpleTestCase):
             0,
         )
         with (
-            patch("openwisp_webshell.ssh.Device.objects.get") as get_device,
             patch(
-                "openwisp_webshell.ssh.DeviceConnection.get_working_connection",
+                "openwisp_webshell.channels.consumers.Device.objects.get"
+            ) as get_device,
+            patch(
+                "openwisp_webshell.channels.consumers.DeviceConnection.get_working_connection",
                 return_value=selected,
             ) as get_working,
         ):
@@ -40,9 +45,9 @@ class TestSSHAdapter(SimpleTestCase):
         selected = Mock()
         selected.connector_instance.shell.get_transport.side_effect = OSError()
         with (
-            patch("openwisp_webshell.ssh.Device.objects.get"),
+            patch("openwisp_webshell.channels.consumers.Device.objects.get"),
             patch(
-                "openwisp_webshell.ssh.DeviceConnection.get_working_connection",
+                "openwisp_webshell.channels.consumers.DeviceConnection.get_working_connection",
                 return_value=selected,
             ),
         ):
@@ -54,7 +59,7 @@ class TestSSHAdapter(SimpleTestCase):
     async def test_password_disables_agent_and_default_keys(self):
         with (
             patch(
-                "openwisp_webshell.ssh.get_connection_parameters",
+                "openwisp_webshell.channels.consumers.get_connection_parameters",
                 AsyncMock(
                     return_value=(
                         "192.0.2.10",
@@ -63,7 +68,9 @@ class TestSSHAdapter(SimpleTestCase):
                     )
                 ),
             ),
-            patch("openwisp_webshell.ssh.asyncssh.connect", AsyncMock()) as connect,
+            patch(
+                "openwisp_webshell.channels.consumers.asyncssh.connect", AsyncMock()
+            ) as connect,
         ):
             await connect_to_device("device-id")
         options = connect.call_args.kwargs
@@ -77,7 +84,7 @@ class TestSSHAdapter(SimpleTestCase):
     async def test_private_key_stays_in_backend(self):
         with (
             patch(
-                "openwisp_webshell.ssh.get_connection_parameters",
+                "openwisp_webshell.channels.consumers.get_connection_parameters",
                 AsyncMock(
                     return_value=(
                         "192.0.2.10",
@@ -90,8 +97,12 @@ class TestSSHAdapter(SimpleTestCase):
                     )
                 ),
             ),
-            patch("openwisp_webshell.ssh.asyncssh.import_private_key") as import_key,
-            patch("openwisp_webshell.ssh.asyncssh.connect", AsyncMock()) as connect,
+            patch(
+                "openwisp_webshell.channels.consumers.asyncssh.import_private_key"
+            ) as import_key,
+            patch(
+                "openwisp_webshell.channels.consumers.asyncssh.connect", AsyncMock()
+            ) as connect,
         ):
             await connect_to_device("device-id")
         import_key.assert_called_once_with("private-key", "secret")
@@ -133,7 +144,7 @@ class TestSSHAdapter(SimpleTestCase):
                         OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE=str(known_hosts)
                     ),
                     patch(
-                        "openwisp_webshell.ssh.get_connection_parameters",
+                        "openwisp_webshell.channels.consumers.get_connection_parameters",
                         AsyncMock(
                             return_value=(
                                 "127.0.0.1",
@@ -184,9 +195,9 @@ class TestSSHAdapter(SimpleTestCase):
             return selected
 
         with (
-            patch("openwisp_webshell.ssh.Device.objects.get"),
+            patch("openwisp_webshell.channels.consumers.Device.objects.get"),
             patch(
-                "openwisp_webshell.ssh.DeviceConnection.get_working_connection",
+                "openwisp_webshell.channels.consumers.DeviceConnection.get_working_connection",
                 side_effect=delayed_probe,
             ),
         ):
@@ -222,9 +233,9 @@ class TestSSHAdapter(SimpleTestCase):
             return selected
 
         with (
-            patch("openwisp_webshell.ssh.Device.objects.get"),
+            patch("openwisp_webshell.channels.consumers.Device.objects.get"),
             patch(
-                "openwisp_webshell.ssh.DeviceConnection.get_working_connection",
+                "openwisp_webshell.channels.consumers.DeviceConnection.get_working_connection",
                 side_effect=delayed_probe,
             ),
         ):

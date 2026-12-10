@@ -1,6 +1,12 @@
 [tool.coverage.run]
 source = ["openwisp_webshell"]
-omit = ["*/tests/*"]
+parallel = true
+concurrency = ["multiprocessing", "thread"]
+omit = [
+    "openwisp_webshell/__init__.py",
+    "*/tests/*",
+    "*/migrations/*",
+]
 
 [tool.coverage.report]
 show_missing = true

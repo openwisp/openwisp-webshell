@@ -81,7 +81,7 @@ class TestFullSuite(unittest.TestCase):
     @patch.dict(os.environ)
     def test_focused_test_accepts_standard_exclude_selenium_flag(self):
         label = (
-            "openwisp_webshell.tests.test_terminal."
+            "openwisp_webshell.tests.test_websockets."
             "TestTerminalProtocol.test_unauthorized_socket_never_connects_to_ssh"
         )
         arguments = ["runtests", label, "--exclude-tag=selenium_tests"]

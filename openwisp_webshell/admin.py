@@ -60,6 +60,10 @@ class WebshellDeviceAdminMixin:
 
     def render_change_form(self, request, context, *args, **kwargs):
         context["webshell_parent_template"] = self.webshell_parent_template
+        device = context.get("original")
+        context["webshell_can_open"] = bool(
+            device and has_webshell_permission(request.user, device)
+        )
         return super().render_change_form(request, context, *args, **kwargs)
 
     def get_queryset(self, request):
@@ -125,11 +129,13 @@ def register_device_admin():
         return
 
     media_css = dict(getattr(base_device_admin.Media, "css", {}))
-    media_css["all"] = tuple(media_css.get("all", ())) + ("webshell/admin.css",)
+    media_css["all"] = tuple(media_css.get("all", ())) + (
+        "webshell/css/changelist.css",
+    )
     media_js = tuple(getattr(base_device_admin.Media, "js", ()))
     if "admin/js/jquery.init.js" not in media_js:
         media_js = ("admin/js/jquery.init.js",) + media_js
-    media_js += ("webshell/admin.js",)
+    media_js += ("webshell/js/changelist.js",)
 
     class DeviceAdmin(WebshellDeviceAdminMixin, base_device_admin):
         list_display = list(base_device_admin.list_display)

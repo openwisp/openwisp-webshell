@@ -23,8 +23,8 @@ button.webshell-changelist-button {
   height: 16px;
   border: 0;
   background: var(--ow-color-fg-dark);
-  mask: url("images/icons/icon-terminal.svg") no-repeat center;
-  -webkit-mask: url("images/icons/icon-terminal.svg") no-repeat center;
+  mask: url("../images/icons/icon-terminal.svg") no-repeat center;
+  -webkit-mask: url("../images/icons/icon-terminal.svg") no-repeat center;
   mask-size: contain;
   -webkit-mask-size: contain;
 }
@@ -37,4 +37,8 @@ button.webshell-changelist-button {
 .toggle-btn.webshell-changelist-button:focus-visible {
   outline: 2px solid var(--ow-color-primary);
   outline-offset: 2px;
+}
+
+.webshell-change-action {
+  margin-top: -2px;
 }

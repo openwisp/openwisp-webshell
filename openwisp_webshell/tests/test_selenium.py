@@ -752,7 +752,7 @@ class TestDeviceChangelistWebShellButton(
 
     def test_clicking_button_starts_shell_in_new_tab(self):
         self.open(reverse("admin:config_device_changelist"))
-        self.assertIn("webshell/admin.js", self.web_driver.page_source)
+        self.assertIn("webshell/js/changelist.js", self.web_driver.page_source)
         submit_form = self.web_driver.find_element(
             By.CSS_SELECTOR, "body > form[hidden]"
         )
@@ -833,6 +833,8 @@ class TestDeviceChangelistWebShellButton(
             [],
         )
         self.open(reverse("admin:config_device_change", args=[self.device.pk]))
+        action_container = self.find_element(By.CSS_SELECTOR, ".webshell-change-action")
+        self.assertEqual(action_container.value_of_css_property("margin-top"), "-2px")
         action = self.find_element(
             By.CSS_SELECTOR, 'button[aria-label^="Open Web Shell. Add SSH credentials"]'
         )

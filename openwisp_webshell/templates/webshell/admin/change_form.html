@@ -1,9 +1,19 @@
 {% extends webshell_parent_template %}
-{% load webshell %}
+{% load i18n %}
 
 {% block object-tools-items %}
-{% if original %}
-    {% webshell_device_actions original %}
+{% if webshell_can_open %}
+<li class="webshell-change-action">
+    <form action="{% url 'admin:config_device_open_terminal' original.pk %}" method="post" target="_blank">
+        {% csrf_token %}
+        {% if not original.webshell_has_connection %}
+        {% trans 'Add SSH credentials to this device and enable the connection.' as no_connection_reason %}
+        {% endif %}
+        <span{% if not original.webshell_has_connection %} title="{{ no_connection_reason }}"{% endif %}>
+            <button type="submit" class="button"{% if not original.webshell_has_connection %} disabled title="{{ no_connection_reason }}" aria-label="{% trans 'Open Web Shell. Add SSH credentials to this device and enable the connection.' %}"{% endif %}>{% trans "Open Web Shell" %}</button>
+        </span>
+    </form>
+</li>
 {% endif %}
 {{ block.super }}
 {% endblock %}

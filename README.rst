@@ -1,20 +1,67 @@
-OpenWISP Web Shell
-==================
+openwisp-webshell
+=================
+
+.. image:: https://github.com/openwisp/openwisp-webshell/actions/workflows/ci.yml/badge.svg
+    :target: https://github.com/openwisp/openwisp-webshell/actions/workflows/ci.yml
+
+.. image:: https://coveralls.io/repos/openwisp/openwisp-webshell/badge.svg
+    :target: https://coveralls.io/r/openwisp/openwisp-webshell
+
+.. image:: https://img.shields.io/librariesio/release/github/openwisp/openwisp-webshell
+    :target: https://libraries.io/github/openwisp/openwisp-webshell#repository_dependencies
+    :alt: Dependency monitoring
+
+.. image:: https://img.shields.io/gitter/room/nwjs/nw.js.svg?style=flat-square
+    :target: https://gitter.im/openwisp/general
+    :alt: support chat
+
+.. image:: https://badge.fury.io/py/openwisp-webshell.svg
+    :target: https://badge.fury.io/py/openwisp-webshell
+    :alt: Pypi Version
+
+.. image:: https://pepy.tech/badge/openwisp-webshell
+    :target: https://pepy.tech/project/openwisp-webshell
+    :alt: Downloads
+
+.. image:: https://img.shields.io/badge/code%20style-black-000000.svg
+    :target: https://pypi.org/project/black/
+    :alt: code style: black
+
+----
+
+**Need a quick overview?** `Try the OpenWISP Demo
+<https://openwisp.org/demo.html>`_.
+
+**Want to help OpenWISP?** `Find out how to help us grow here
+<http://openwisp.io/docs/general/help-us.html>`_.
+
+----
 
 OpenWISP Web Shell adds an interactive SSH terminal to the OpenWISP admin.
-It uses Django Channels, AsyncSSH, and xterm.js, and reuses Controller's
-device permissions, organization access, and stored SSH connections.
 
-The package is in early development and is not ready for production
-devices. Controller's preliminary SSH probe currently accepts unknown host
-keys. The optional host-key check on the later SSH connection does not
-protect credentials sent during that probe. See the `developer
-installation guide <docs/developer/installation.rst>`_ before using the
-module.
+Documentation
+-------------
 
-User instructions are in the `Web Shell user guide
-<docs/user/intro.rst>`_. Contributor setup, local services, and test
-commands are in the `developer guide <docs/developer/installation.rst>`_.
+- `Usage documentation <docs/user/intro.rst>`_
+- `Developer documentation <docs/developer/installation.rst>`_
 
-The source code is available at `github.com/openwisp/openwisp-webshell
-<https://github.com/openwisp/openwisp-webshell>`_.
+Contributing
+------------
+
+Please refer to the `OpenWISP contributing guidelines
+<https://openwisp.io/docs/developer/contributing.html>`_.
+
+Changelog
+---------
+
+See `CHANGES <CHANGES.rst>`_.
+
+License
+-------
+
+See LICENSE.
+
+Support
+-------
+
+See `OpenWISP Support Channels <http://openwisp.org/support.html>`_.

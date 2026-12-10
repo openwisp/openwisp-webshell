@@ -74,14 +74,34 @@
   white-space: nowrap;
 }
 .webshell-icon {
+  display: inline-block;
   width: 1rem;
   height: 1rem;
   flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  background: currentColor;
+  mask: var(--webshell-icon) no-repeat center / contain;
+  -webkit-mask: var(--webshell-icon) no-repeat center / contain;
+}
+.webshell-icon-search {
+  --webshell-icon: url("../images/icons/search.svg");
+}
+.webshell-icon-settings {
+  --webshell-icon: url("../images/icons/settings.svg");
+}
+.webshell-icon-fullscreen {
+  --webshell-icon: url("../images/icons/fullscreen.svg");
+}
+.webshell-icon-up {
+  --webshell-icon: url("../images/icons/chevron-up.svg");
+}
+.webshell-icon-down {
+  --webshell-icon: url("../images/icons/chevron-down.svg");
+}
+.webshell-icon-close {
+  --webshell-icon: url("../images/icons/close.svg");
+}
+.webshell-icon-terminal {
+  --webshell-icon: url("../images/icons/terminal-placeholder.svg");
 }
 .webshell .webshell-tool:hover,
 .webshell .webshell-tool:focus-visible {
@@ -107,7 +127,7 @@
 /* Admin messages default to success, so neutral states need the admin info icon. */
 .webshell ul.messagelist #status:not(.error):not(.warning) {
   background-color: var(--darkened-bg);
-  background-image: url("../ui/openwisp/images/info.svg");
+  background-image: url("../../ui/openwisp/images/info.svg");
 }
 .webshell ul.messagelist #status[hidden] {
   display: none;
