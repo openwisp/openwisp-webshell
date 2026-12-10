@@ -44,7 +44,7 @@ django.jQuery(function ($) {
   let state;
   let lastSize;
   let hasOutput = false;
-  let userDisconnected = false;
+  let sessionClosed = false;
   let slowTimer;
 
   // Session presentation
@@ -62,7 +62,7 @@ django.jQuery(function ($) {
       .attr("data-state", failed ? "error" : state)
       .text($stateLabel.data(label));
     if (state === "ended") {
-      if (hasOutput && !userDisconnected) message += ` ${output.outputPreserved}`;
+      if (hasOutput && !sessionClosed) message += ` ${output.outputPreserved}`;
       message += ` ${output.newSession}`;
     }
     $status
@@ -76,26 +76,26 @@ django.jQuery(function ($) {
   }
 
   // Show connection progress or an empty-session message over the terminal.
-  // Keep output readable after a failure, but block it after an explicit disconnect.
+  // Keep output readable after a failure, but block it after the session closes.
   function updatePlaceholder() {
     let message = $placeholder.data("empty");
-    if (userDisconnected) {
+    if (sessionClosed) {
       message =
         state === "closing" ? output.disconnecting : $placeholder.data("disconnected");
     } else if (state === "connecting") {
       message = $placeholder.data("connecting");
     }
-    $placeholder.prop("hidden", !userDisconnected && (state === "ready" || hasOutput));
+    $placeholder.prop("hidden", !sessionClosed && (state === "ready" || hasOutput));
     $loader.prop("hidden", state !== "connecting");
     $placeholderIcon.prop("hidden", state === "connecting");
     $placeholderMessage.text(message);
-    $viewport.prop("inert", userDisconnected);
+    $viewport.prop("inert", sessionClosed);
   }
 
   // Offer only the actions that make sense for the current connection state:
   // cancel setup, disconnect a live session, or start a new one after it ends.
   function updateSessionControls(label) {
-    $searchToggle.prop("disabled", userDisconnected);
+    $searchToggle.prop("disabled", sessionClosed);
     $disconnect
       .prop("disabled", state === "closing" || state === "ended")
       .prop("hidden", state === "idle" || state === "ended")
@@ -196,7 +196,7 @@ django.jQuery(function ($) {
     terminal.open($viewport[0]);
     terminal.onData(forwardTerminalInput);
     hasOutput = false;
-    userDisconnected = false;
+    sessionClosed = false;
     lastSize = undefined;
   }
 
@@ -231,7 +231,7 @@ django.jQuery(function ($) {
     if (peer !== socket || state === "ended") return;
     if (data instanceof ArrayBuffer) {
       hasOutput = true;
-      if (!userDisconnected) $placeholder.prop("hidden", true);
+      if (!sessionClosed) $placeholder.prop("hidden", true);
       terminal.write(new Uint8Array(data), () => {
         sendSocketMessage(peer, { type: "ack", bytes: data.byteLength });
       });
@@ -243,8 +243,12 @@ django.jQuery(function ($) {
       syncTerminalSize();
       if ($searchPanel.prop("hidden") && $settingsPanel.prop("hidden"))
         terminal.focus();
-    } else if (message.status === "closed" || message.status === "cancelled") {
-      updateConnectionState("ended", output[message.status]);
+    } else if (message.status === "closed") {
+      // A shell exit (for example Ctrl+D) ends the session like Disconnect.
+      closeSession();
+      updateConnectionState("ended", output.closed);
+    } else if (message.status === "cancelled") {
+      updateConnectionState("ended", output.cancelled);
     } else if (message.status === "error") {
       updateConnectionState("ended", errors[message.reason] || output.failed, true);
     }
@@ -263,11 +267,15 @@ django.jQuery(function ($) {
     }
   }
 
+  function closeSession() {
+    if (!$searchPanel.prop("hidden")) closeSearch();
+    sessionClosed = true;
+  }
+
   function confirmDisconnect() {
     $disconnectDialog[0].close();
     if (state !== "ready") return;
-    if (!$searchPanel.prop("hidden")) closeSearch();
-    userDisconnected = true;
+    closeSession();
     updateConnectionState("closing", output.disconnecting);
     sendSocketMessage(socket, { type: "disconnect" });
   }

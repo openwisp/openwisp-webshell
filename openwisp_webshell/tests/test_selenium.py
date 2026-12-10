@@ -234,6 +234,35 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             "Session disconnected. Start a new session to reconnect.",
         )
 
+    def test_shell_exit_ends_session_like_disconnect(self):
+        self._start_controlled_socket()
+        self.web_driver.execute_async_script("""
+            const done = arguments[0];
+            testSocket.onmessage({data: JSON.stringify({status: 'ready'})});
+            testSocket.onmessage({data: new TextEncoder().encode('logout').buffer});
+            testTerminal.write('', done);
+        """)
+        self.find_element(By.ID, "search-toggle").click()
+        self.web_driver.execute_script(
+            'testSocket.onmessage({data: JSON.stringify({status: "closed"})})'
+        )
+        self.assertEqual(
+            self.find_element(By.ID, "placeholder-message").text,
+            "Session disconnected. Start a new session to reconnect.",
+        )
+        self.assertEqual(
+            self.web_driver.execute_script(
+                "return document.getElementById('terminal').inert"
+            ),
+            True,
+        )
+        self.assertEqual(
+            self.web_driver.find_element(By.ID, "search-panel").is_displayed(),
+            False,
+            "Search must close when the shell exits, as it does after Disconnect.",
+        )
+        self.assertEqual(self.find_element(By.ID, "relaunch").is_displayed(), True)
+
     def test_disconnect_dialog_escape_returns_focus_without_disconnecting(self):
         self._start_controlled_socket()
         self.web_driver.execute_script(
