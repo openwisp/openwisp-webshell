@@ -31,13 +31,10 @@ class PackageAssetsTest(unittest.TestCase):
                 tarfile.open(dist / "package.tar.gz", "w:gz") as source,
                 ZipFile(dist / "package.whl", "w") as wheel,
             ):
-                for name in (
-                    "xterm/lib/xterm.js",
-                    "xterm/css/xterm.css",
-                    "xterm/LICENSE",
-                    "addon-fit/lib/addon-fit.js",
-                    "addon-fit/LICENSE",
-                ):
+                # Destinations come from package.json, the same source the
+                # checker and asset preparation use.
+                assets = json.loads(Path("package.json").read_text())["staticAssets"]
+                for name in assets:
                     content = f"current {name}".encode()
                     destination = vendor / name
                     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -112,15 +109,8 @@ class PackageAssetsTest(unittest.TestCase):
         )
         # Distinct fixture bytes prove preparation and both builds use Yarn's files.
         installed = self.root / "node_modules"
-        for name in (
-            "@xterm/xterm/lib/xterm.js",
-            "@xterm/xterm/css/xterm.css",
-            "@xterm/xterm/LICENSE",
-            "@xterm/addon-fit/lib/addon-fit.js",
-            "@xterm/addon-fit/LICENSE",
-            "@xterm/addon-search/lib/addon-search.js",
-            "@xterm/addon-search/LICENSE",
-        ):
+        assets = json.loads((self.root / "package.json").read_text())["staticAssets"]
+        for name in assets.values():
             destination = installed / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_text(f"installed dependency: {name}")

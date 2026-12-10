@@ -247,21 +247,29 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             == "Connection failed"
         )
         # The WSGI test server cannot hold a WebSocket open while SSH connects.
+        # Capture the slow-connection timer instead of waiting ten seconds.
         self.web_driver.execute_script("""
             const originalWebSocket = window.WebSocket;
+            const originalSetTimeout = window.setTimeout;
+            const originalClearTimeout = window.clearTimeout;
+            let slowWarning;
+            window.setTimeout = (callback, delay) => {
+                if (delay === 10000) slowWarning = callback;
+                return 12345;
+            };
+            window.clearTimeout = () => {};
             window.WebSocket = class {
                 close() {}
             };
             try {
                 start();
+                slowWarning();
             } finally {
                 window.WebSocket = originalWebSocket;
+                window.setTimeout = originalSetTimeout;
+                window.clearTimeout = originalClearTimeout;
             }
             """)
-        WebDriverWait(self.web_driver, 15).until(
-            lambda driver: driver.find_element(By.ID, "connection-state").text
-            == "Slow connection"
-        )
         self.assertEqual(
             self.find_element(By.ID, "status").text,
             f"Connection is taking longer than expected. Still attempting to reach "
@@ -337,6 +345,8 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         search = self.find_element(By.ID, "search-input")
         search.send_keys("missing")
         self.assertEqual(self.find_element(By.ID, "search-result").text, "No matches")
+        # The input must stay usable at this width, not collapse to nothing.
+        self.assertGreaterEqual(search.rect["width"], 80)
         panel_bounds = self.find_element(By.ID, "search-panel").rect
         close = self.find_element(By.ID, "search-close")
         close_bounds = close.rect
@@ -632,14 +642,25 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
 
     def test_output_is_acknowledged_after_xterm_processes_it(self):
         self._start_controlled_socket()
-        messages = self.web_driver.execute_async_script("""
-            const done = arguments[0];
+        # Hold xterm's write callback: no ACK may be sent until it runs.
+        result = self.web_driver.execute_script("""
             testSocket.onmessage({data: JSON.stringify({status: "ready"})});
+            let writeCallback;
+            terminal.write = (data, callback) => {
+                writeCallback = callback;
+            };
             const output = new TextEncoder().encode("router");
             testSocket.onmessage({data: output.buffer});
-            terminal.write("", () => done(testSocket.messages));
+            const before = testSocket.messages.filter(
+                message => message.type === "ack"
+            );
+            writeCallback();
+            const after = testSocket.messages.filter(
+                message => message.type === "ack"
+            );
+            return [before, after];
         """)
-        self.assertIn({"type": "ack", "bytes": 6}, messages)
+        self.assertEqual(result, [[], [{"type": "ack", "bytes": 6}]])
 
 
 @tag("selenium_tests", "ssh_e2e")

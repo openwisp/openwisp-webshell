@@ -12,7 +12,7 @@ from channels.testing import WebsocketCommunicator
 from django.conf import settings
 from django.contrib import admin
 from django.db import connection
-from django.test import RequestFactory, TransactionTestCase, override_settings
+from django.test import Client, RequestFactory, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from openwisp2 import routing
@@ -38,14 +38,21 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
         self.user = self._create_admin(username="native-admin")
 
     def test_admin_endpoint_renders_terminal_without_credentials(self):
-        self.client.force_login(self.user)
-        self.assertEqual(
-            reverse("webshell:open_terminal", args=[self.device.pk]),
-            f"/admin/config/device/{self.device.pk}/webshell/",
+        # Enforce CSRF checks so this test would fail if the launch view
+        # became CSRF-exempt.
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.user)
+        url = reverse("webshell:open_terminal", args=[self.device.pk])
+        self.assertEqual(url, f"/admin/config/device/{self.device.pk}/webshell/")
+        response = client.post(
+            url, {"hostname": "192.0.2.99", "password": "submitted-secret"}
         )
-        response = self.client.post(
-            reverse("webshell:open_terminal", args=[self.device.pk]),
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(client.get(url).status_code, 200)
+        response = client.post(
+            url,
             {"hostname": "192.0.2.99", "password": "submitted-secret"},
+            HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value,
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-autostart="true"')
@@ -140,8 +147,12 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
                 f"/ws/webshell/{self.device.pk}/",
                 headers=[(b"origin", b"https://127.0.0.1:8003")],
             )
-            connected, code = await communicator.connect()
-            self.assertEqual((connected, code), (False, 4403))
+            # The 4403 close frame does not end the consumer; disconnect it.
+            try:
+                connected, code = await communicator.connect()
+                self.assertEqual((connected, code), (False, 4403))
+            finally:
+                await communicator.disconnect()
 
     @override_settings(OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE=None)
     def test_real_controller_probe_and_pty_exit_preserves_final_output(self):
@@ -292,7 +303,10 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
                 f"/ws/webshell/{self.device.pk}/",
                 headers=[(b"origin", b"http://127.0.0.1")],
             )
-            self.assertEqual(await communicator.connect(), (False, 4403))
+            try:
+                self.assertEqual(await communicator.connect(), (False, 4403))
+            finally:
+                await communicator.disconnect()
 
     async def test_missing_device_socket_is_rejected_without_connecting_to_ssh(self):
         communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")

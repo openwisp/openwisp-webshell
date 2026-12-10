@@ -7,8 +7,20 @@ from zipfile import ZipFile
 
 assets = json.loads(Path("package.json").read_text())["staticAssets"]
 distributions = Path("dist")
-sdist = next(distributions.glob("*.tar.gz"))
-wheel = next(distributions.glob("*.whl"))
+
+
+def single_distribution(pattern):
+    matches = sorted(distributions.glob(pattern))
+    if len(matches) != 1:
+        raise SystemExit(
+            f"Expected exactly one {pattern} in dist/, found {len(matches)}. "
+            "Remove old distributions before checking a new build."
+        )
+    return matches[0]
+
+
+sdist = single_distribution("*.tar.gz")
+wheel = single_distribution("*.whl")
 with open_tar(sdist) as archive:
     with ZipFile(wheel) as wheel_archive:
         source_files = set(archive.getnames())

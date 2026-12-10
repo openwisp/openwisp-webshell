@@ -2,6 +2,8 @@
 
 import asyncio
 import threading
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
 
 import asyncssh
@@ -66,7 +68,8 @@ class TestSSHAdapter(SimpleTestCase):
             await connect_to_device("device-id")
         options = connect.call_args.kwargs
         self.assertEqual(options["password"], "secret")
-        self.assertEqual(options["client_keys"], [])
+        # None, not [], disables AsyncSSH default keypairs for password sessions.
+        self.assertEqual(options["client_keys"], None)
         self.assertEqual(options["agent_path"], None)
         self.assertEqual(options["config"], None)
         self.assertEqual(options["known_hosts"], "/tmp/opencode/hosts.txt")
@@ -110,29 +113,50 @@ class TestSSHAdapter(SimpleTestCase):
             def connection_lost(self, error):
                 disconnected.set()
 
+        host_key = asyncssh.generate_private_key("ssh-ed25519")
         server = await asyncssh.create_server(
             StalledSSHServer,
             "127.0.0.1",
             0,
-            server_host_keys=[asyncssh.generate_private_key("ssh-ed25519")],
+            server_host_keys=[host_key],
         )
         try:
-            with patch(
-                "openwisp_webshell.ssh.get_connection_parameters",
-                AsyncMock(
-                    return_value=(
-                        "127.0.0.1",
-                        server.get_port(),
-                        {"username": "root", "password": "synthetic-password"},
+            # Trust only this fixture, so a developer's configured
+            # OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE cannot reject it first.
+            with TemporaryDirectory() as directory:
+                known_hosts = Path(directory) / "known_hosts"
+                public_key = host_key.export_public_key("openssh").decode().strip()
+                known_hosts.write_text(
+                    f"[127.0.0.1]:{server.get_port()} {public_key}\n"
+                )
+                with (
+                    override_settings(
+                        OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE=str(known_hosts)
+                    ),
+                    patch(
+                        "openwisp_webshell.ssh.get_connection_parameters",
+                        AsyncMock(
+                            return_value=(
+                                "127.0.0.1",
+                                server.get_port(),
+                                {"username": "root", "password": "synthetic-password"},
+                            )
+                        ),
+                    ),
+                ):
+                    connecting = asyncio.create_task(
+                        connect_to_device("synthetic-device")
                     )
-                ),
-            ):
-                connecting = asyncio.create_task(connect_to_device("synthetic-device"))
-                await asyncio.wait_for(authenticating.wait(), timeout=5)
-                connecting.cancel()
-                with self.assertRaises(asyncio.CancelledError):
-                    await connecting
-                await asyncio.wait_for(disconnected.wait(), timeout=5)
+                    try:
+                        await asyncio.wait_for(authenticating.wait(), timeout=5)
+                        connecting.cancel()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await connecting
+                        await asyncio.wait_for(disconnected.wait(), timeout=5)
+                    finally:
+                        if not connecting.done():
+                            connecting.cancel()
+                            await asyncio.gather(connecting, return_exceptions=True)
         finally:
             server.close()
             await server.wait_closed()

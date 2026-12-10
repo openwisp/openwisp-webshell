@@ -118,7 +118,8 @@
 }
 .webshell-popover {
   position: absolute;
-  z-index: 2;
+  /* Above the search panel, which also overlays the top of the terminal. */
+  z-index: 3;
   top: calc(100% + 0.5rem);
   right: 0;
   box-sizing: border-box;
@@ -194,6 +195,7 @@
   box-sizing: border-box;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.25rem;
   width: min(23rem, calc(100% - 1.5rem));
   padding: 0.25rem 0.5rem;
@@ -210,7 +212,8 @@
   display: none;
 }
 #search-input {
-  flex: 1;
+  /* Keep a usable width on narrow terminals; controls wrap to the next line. */
+  flex: 1 0 8rem;
   min-width: 0;
   padding: 0.25rem;
   border: 0;
@@ -274,7 +277,9 @@
   background-color: #bbb;
 }
 #webshell-console[data-scheme="light"] .webshell-placeholder {
-  color: var(--body-quiet-color);
+  /* Fixed colors: the admin dark theme redefines --body-quiet-color for
+     dark backgrounds, which would be unreadable on this white background. */
+  color: #666;
   background: #fff;
 }
 #controls-message:empty {

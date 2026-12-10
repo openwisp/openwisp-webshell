@@ -30,8 +30,10 @@ async def connect_to_device(device_id):
         "port": port,
         "username": params["username"],
         # Never try the developer's agent or default private-key files.
+        # AsyncSSH loads default keypairs for an empty client_keys list,
+        # so password sessions must pass None instead.
         "agent_path": None,
-        "client_keys": [],
+        "client_keys": None,
         "config": None,
         "known_hosts": getattr(settings, "OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE", None),
         "connect_timeout": params.get("timeout", 10),

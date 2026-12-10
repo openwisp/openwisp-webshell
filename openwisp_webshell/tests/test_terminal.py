@@ -40,9 +40,12 @@ class TestTerminalProtocol(SimpleTestCase):
                 user=AnonymousUser(),
                 url_route={"kwargs": {"device_id": "test-device"}},
             )
-            connected, code = await communicator.connect()
-            self.assertEqual((connected, code), (False, 4403))
-            connect.assert_not_called()
+            try:
+                connected, code = await communicator.connect()
+                self.assertEqual((connected, code), (False, 4403))
+                connect.assert_not_called()
+            finally:
+                await communicator.disconnect()
 
     async def test_disconnect_during_connect_cancels_connection_task(self):
         started = asyncio.Event()
@@ -85,8 +88,9 @@ class TestTerminalProtocol(SimpleTestCase):
                 await communicator.send_input(
                     {"type": "websocket.disconnect", "code": 1000}
                 )
-                done, _ = await asyncio.wait((communicator.future,), timeout=0.15)
-                self.assertEqual(communicator.future in done, True)
+                # The stalled authorization stays in place: the consumer must
+                # finish on disconnect without it. Timeout only bounds failure.
+                await asyncio.wait_for(communicator.future, timeout=5)
                 connect.assert_not_called()
             finally:
                 communicator.future.cancel()
@@ -463,14 +467,9 @@ class TestTerminalProtocol(SimpleTestCase):
                 self.assertEqual(await asyncio.to_thread(started.wait, 1), True)
                 await communicator.send_json_to({"type": "input", "data": "id\r"})
 
-                async def written_before_deadline():
-                    try:
-                        await asyncio.wait_for(writing.wait(), 0.15)
-                    except TimeoutError:
-                        return False
-                    return True
-
-                self.assertEqual(await written_before_deadline(), True)
+                # The stalled lookup stays in place until the input is
+                # written. Timeout only bounds failure.
+                await asyncio.wait_for(writing.wait(), timeout=5)
             finally:
                 release.set()
                 await lookup
