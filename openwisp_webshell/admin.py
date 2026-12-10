@@ -1,5 +1,3 @@
-"""Extend the registered Controller device admin with the Web Shell icon."""
-
 from django.contrib import admin
 from django.db.models import Exists, OuterRef
 from django.middleware.csrf import get_token
@@ -77,7 +75,8 @@ class WebshellDeviceAdminMixin:
 
 
 def register_device_admin():
-    """Add the Web Shell button without replacing installed Device admin extensions.
+    """
+    Add the Web Shell button without replacing installed Device admin extensions.
 
     This subclasses the admin registered after autodiscovery, so integrations such
     as openwisp-monitoring keep their list columns and other admin settings.
