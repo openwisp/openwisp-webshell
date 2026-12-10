@@ -68,7 +68,6 @@ class TestSSHAdapter(SimpleTestCase):
             await connect_to_device("device-id")
         options = connect.call_args.kwargs
         self.assertEqual(options["password"], "secret")
-        # None, not [], disables AsyncSSH default keypairs for password sessions.
         self.assertEqual(options["client_keys"], None)
         self.assertEqual(options["agent_path"], None)
         self.assertEqual(options["config"], None)

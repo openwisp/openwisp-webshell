@@ -79,37 +79,39 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
         self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), True)
 
     def test_manager_cannot_open_another_organizations_socket(self):
-        foreign_org = self._create_org(name="Foreign", slug="foreign")
-        foreign_device = self._create_device(
-            organization=foreign_org, mac_address="00:11:22:33:44:77"
+        unmanaged_org = self._create_org(name="Unmanaged", slug="unmanaged")
+        unmanaged_device = self._create_device(
+            organization=unmanaged_org, mac_address="00:11:22:33:44:77"
         )
         manager = self._create_administrator(
             organizations=[self.org], username="manager"
         )
         self.client.force_login(manager)
         response = self.client.post(
-            reverse("webshell:open_terminal", args=[foreign_device.pk])
+            reverse("webshell:open_terminal", args=[unmanaged_device.pk])
         )
         self.assertEqual(response.status_code, 404)
         response = self.client.get(
-            reverse("webshell:open_terminal", args=[foreign_device.pk])
+            reverse("webshell:open_terminal", args=[unmanaged_device.pk])
         )
         self.assertEqual(response.status_code, 404)
-        self.assertEqual(async_to_sync(authorize)(manager, foreign_device.pk), False)
+        self.assertEqual(async_to_sync(authorize)(manager, unmanaged_device.pk), False)
 
-    def test_manager_socket_for_foreign_device_is_rejected_by_route(self):
-        foreign_org = self._create_org(name="Foreign", slug="foreign")
-        foreign_device = self._create_device(
-            organization=foreign_org, mac_address="00:11:22:33:44:88"
+    def test_manager_socket_for_unmanaged_device_is_rejected_by_route(self):
+        unmanaged_org = self._create_org(name="Unmanaged", slug="unmanaged")
+        unmanaged_device = self._create_device(
+            organization=unmanaged_org, mac_address="00:11:22:33:44:88"
         )
         manager = self._create_administrator(
-            organizations=[self.org], username="foreign-manager"
+            organizations=[self.org], username="manager"
         )
         self.client.force_login(manager)
         cookie = self.client.cookies[settings.SESSION_COOKIE_NAME]
-        async_to_sync(self._assert_foreign_socket_rejected)(foreign_device.pk, cookie)
+        async_to_sync(self._assert_unmanaged_socket_rejected)(
+            unmanaged_device.pk, cookie
+        )
 
-    async def _assert_foreign_socket_rejected(self, device_pk, cookie):
+    async def _assert_unmanaged_socket_rejected(self, device_pk, cookie):
         communicator = WebsocketCommunicator(
             routing.application,
             f"/ws/webshell/{device_pk}/",

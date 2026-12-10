@@ -118,7 +118,6 @@
 }
 .webshell-popover {
   position: absolute;
-  /* Above the search panel, which also overlays the top of the terminal. */
   z-index: 3;
   top: calc(100% + 0.5rem);
   right: 0;

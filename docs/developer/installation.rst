@@ -111,11 +111,10 @@ windows are needed):
     celery -A openwisp2 worker -l info
     celery -A openwisp2 beat -l info
 
-Return to the repository root, then run QA checks with:
+Run QA checks with:
 
 .. code-block:: shell
 
-    cd ..
     ./run-qa-checks
 
 Run tests with (make sure you have the :ref:`selenium dependencies
