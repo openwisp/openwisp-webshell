@@ -6,7 +6,8 @@
 
 Core code lives in `openwisp_webshell/`:
 
-- `views.py`, `templates/`, and `static/` provide the device admin action and terminal interface.
+- `admin.py`, `templates/`, and `static/` provide the device admin action and terminal interface.
+- `permissions.py` shares access checks between the admin and WebSocket consumer.
 - `channels/` contains the WebSocket consumers and routing; `ssh.py` adapts Controller's SSH connection policy.
 - Tests live in `openwisp_webshell/tests/` and `tests/`.
 - `tests/openwisp2/` is the Controller-enabled development and integration test project. It is not production configuration.

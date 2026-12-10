@@ -1,4 +1,10 @@
-"""Bridge one authorized WebSocket to one SSH PTY, with bounded output credit."""
+"""Manage interactive SSH sessions between browsers and managed devices.
+
+Output flow control pauses SSH reads until the browser acknowledges enough
+terminal output. Input flow control uses a bounded queue and a separate SSH
+writer so slow devices cannot block WebSocket message handling. Sessions are
+closed if either direction stalls, without imposing a timeout on idle shells.
+"""
 
 import asyncio
 import json
@@ -14,19 +20,24 @@ from django.db import DatabaseError
 
 from openwisp_controller.connection.exceptions import NoWorkingDeviceConnectionError
 
+from ..permissions import has_webshell_permission
 from ..ssh import Device, connect_to_device
-from ..views import can_open_webshell
 
 logger = logging.getLogger(__name__)
 
-# Daphne's Autobahn sender accepts 1000 and application close codes only.
+# Standard WebSocket close code (RFC 6455).
+CLOSE_NORMAL = 1000
+
+# Application-specific WebSocket close codes identify session failures.
 CLOSE_FAILED = 4500
+CLOSE_INVALID_MESSAGE = 4400
+CLOSE_ACCESS_DENIED = 4403
 
 
 @database_sync_to_async
 def authorize(user, device_id):
     try:
-        return can_open_webshell(user, Device.objects.get(pk=device_id))
+        return has_webshell_permission(user, Device.objects.get(pk=device_id))
     except Device.DoesNotExist:
         return False
 
@@ -36,7 +47,15 @@ class TerminalConsumer(AsyncWebsocketConsumer):
     authorization_timeout = 8
     close_timeout = 2
     io_timeout = 15
-    output_window = 65536
+    # Limit the amount of output awaiting browser processing. Without this
+    # limit, a fast device could cause memory usage to grow on a slow browser.
+    max_unacknowledged_output = 65536
+    # Keep individual transfers small so large output or pasted input cannot
+    # consume the entire session buffer in a single message.
+    max_output_chunk_size = 16384
+    max_input_chunk_size = 16384
+    # Prevent input from accumulating indefinitely when SSH writes are slow.
+    # A full queue closes the session instead of dropping keystrokes.
     input_queue_size = 8
 
     async def __call__(self, scope, receive, send):
@@ -44,7 +63,7 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         try:
             await super().__call__(scope, receive, send)
         finally:
-            # A failed channel-layer receive can exit without a disconnect event.
+            # A channel layer failure can prevent disconnect() from being called.
             await self.stop()
 
     async def dispatch(self, message):
@@ -66,21 +85,21 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         self.process = None
         self.closing = False
         self.input_closed = False
-        self.credit = self.output_window
-        self.credit_changed = asyncio.Event()
+        self.output_bytes_available = self.max_unacknowledged_output
+        self.output_space_changed = asyncio.Event()
         self.input = asyncio.Queue(maxsize=self.input_queue_size)
         self.device_id = self.scope["url_route"]["kwargs"]["device_id"]
+        # Authorization must be cancellable when the browser disconnects.
         self.session = asyncio.create_task(self.run_authorized())
 
     def get_rejection_log_context(self, failure_reason):
         user = self.scope["user"]
-        context = {
+        return {
             "webshell_session_id": str(uuid4()),
             "webshell_user_id": getattr(user, "pk", None),
             "webshell_device_id": self.device_id,
             "webshell_failure_reason": failure_reason,
         }
-        return context
 
     async def log_rejection(self, failure_reason):
         logger.warning(
@@ -88,34 +107,39 @@ class TerminalConsumer(AsyncWebsocketConsumer):
             extra=self.get_rejection_log_context(failure_reason),
         )
 
-    async def run_authorized(self):
+    async def authorize_connection(self):
         try:
             async with asyncio.timeout(self.authorization_timeout):
                 allowed = await authorize(self.scope["user"], self.device_id)
         except DatabaseError:
             await self.log_rejection("authorization_database_error")
             await self.close(code=CLOSE_FAILED)
-            return
+            return False
         except TimeoutError:
             await self.log_rejection("authorization_timeout")
             await self.close(code=CLOSE_FAILED)
-            return
+            return False
         if not allowed:
             await self.log_rejection("authorization_denied")
-            await self.close(code=4403)
-            return
+            await self.close(code=CLOSE_ACCESS_DENIED)
+            return False
         self.log_context = {
             "webshell_session_id": str(uuid4()),
             "webshell_user_id": self.scope["user"].pk,
             "webshell_device_id": self.device_id,
         }
+        return True
+
+    async def run_authorized(self):
+        if not await self.authorize_connection():
+            return
         await self.accept()
         logger.info("Web Shell session starting", extra=self.log_context)
         await self.run_terminal()
 
     async def run_terminal(self):
         status = {"status": "closed"}
-        code = 1000
+        code = CLOSE_NORMAL
         try:
             async with asyncio.timeout(self.setup_timeout):
                 self.connection = await connect_to_device(self.device_id)
@@ -151,7 +175,7 @@ class TerminalConsumer(AsyncWebsocketConsumer):
             status = {"status": "disconnected"}
             raise
         except Exception as error:
-            # Library exceptions may include destinations or credential details.
+            # Log only the exception type to avoid exposing SSH connection details.
             logger.warning(
                 "Unexpected Web Shell failure (%s)",
                 type(error).__name__,
@@ -174,6 +198,7 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         if self.closing:
             return
         try:
+            # Reject binary and oversized frames before parsing client-controlled JSON.
             if text_data is None or len(text_data.encode()) > 32768:
                 raise ValueError
             message = json.loads(text_data)
@@ -181,44 +206,22 @@ class TerminalConsumer(AsyncWebsocketConsumer):
                 raise ValueError
             kind = message.get("type")
             if kind == "ack" and set(message) == {"type", "bytes"}:
-                count = message["bytes"]
-                if type(count) is not int or not 0 < count <= (
-                    self.output_window - self.credit
-                ):
-                    raise ValueError
-                self.credit += count
-                self.credit_changed.set()
+                self._handle_ack_msg(message)
             elif kind == "resize" and set(message) == {"type", "cols", "rows"}:
-                cols, rows = message["cols"], message["rows"]
-                if (
-                    type(cols) is not int
-                    or type(rows) is not int
-                    or not 1 <= cols <= 500
-                    or not 1 <= rows <= 200
-                ):
-                    raise ValueError
-                if self.process and not self.input_closed:
-                    self.process.change_terminal_size(cols, rows)
+                self._handle_resize_msg(message)
             elif kind == "input" and set(message) == {"type", "data"}:
-                if not isinstance(message["data"], str) or not self.process:
-                    raise ValueError
-                data = message["data"].encode()
-                if not 0 < len(data) <= 16384:
-                    raise ValueError
-                if not self.input_closed:
-                    self.input.put_nowait(data)
+                self._handle_input_msg(message)
             elif message == {"type": "disconnect"}:
-                status = {"status": "closed" if self.process else "cancelled"}
-                await self.stop()
-                await self.finish(status, 1000)
+                await self._handle_disconnect_msg()
             else:
                 raise ValueError
         except asyncio.QueueFull:
+            # Close rather than silently dropping input or growing the queue.
             await self.stop()
             await self.finish({"status": "error", "reason": "input_full"}, CLOSE_FAILED)
         except (ValueError, TypeError, KeyError):
             await self.stop()
-            await self.close(code=4400)
+            await self.close(code=CLOSE_INVALID_MESSAGE)
         except (
             OSError,
             asyncio.TimeoutError,
@@ -227,6 +230,47 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         ):
             await self.stop()
             await self.close(code=CLOSE_FAILED)
+
+    def _handle_ack_msg(self, message):
+        acknowledged_bytes = message["bytes"]
+        # Only acknowledge bytes already sent but not yet acknowledged.
+        # Otherwise the browser could bypass the output buffer limit.
+        unacknowledged_bytes = (
+            self.max_unacknowledged_output - self.output_bytes_available
+        )
+        if (
+            type(acknowledged_bytes) is not int
+            or not 0 < acknowledged_bytes <= unacknowledged_bytes
+        ):
+            raise ValueError
+        self.output_bytes_available += acknowledged_bytes
+        self.output_space_changed.set()
+
+    def _handle_resize_msg(self, message):
+        cols, rows = message["cols"], message["rows"]
+        if (
+            type(cols) is not int
+            or type(rows) is not int
+            or not 1 <= cols <= 500
+            or not 1 <= rows <= 200
+        ):
+            raise ValueError
+        if self.process and not self.input_closed:
+            self.process.change_terminal_size(cols, rows)
+
+    def _handle_input_msg(self, message):
+        if not isinstance(message["data"], str) or not self.process:
+            raise ValueError
+        data = message["data"].encode()
+        if not 0 < len(data) <= self.max_input_chunk_size:
+            raise ValueError
+        if not self.input_closed:
+            self.input.put_nowait(data)
+
+    async def _handle_disconnect_msg(self):
+        status = {"status": "closed" if self.process else "cancelled"}
+        await self.stop()
+        await self.finish(status, CLOSE_NORMAL)
 
     async def close_ssh(self):
         connection, self.connection = self.connection, None
@@ -237,6 +281,7 @@ class TerminalConsumer(AsyncWebsocketConsumer):
             async with asyncio.timeout(self.close_timeout):
                 await connection.wait_closed()
         except (OSError, TimeoutError):
+            # Do not leave the SSH transport open if graceful shutdown fails.
             connection.abort()
         except asyncio.CancelledError:
             connection.abort()
@@ -253,6 +298,11 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         await self.stop()
 
     async def relay(self):
+        """Relay input and output independently until the shell exits or I/O fails.
+
+        A normal writer exit must not interrupt the remaining shell output.
+        A reader exit ends the session because there is no more output to relay.
+        """
         reader = asyncio.create_task(self.read_output())
         writer = asyncio.create_task(self.write_input())
         try:
@@ -267,25 +317,28 @@ class TerminalConsumer(AsyncWebsocketConsumer):
             writer.cancel()
             await asyncio.gather(reader, writer, return_exceptions=True)
 
-    async def wait_for_credit(self):
-        self.credit_changed.clear()
+    async def wait_for_output_space(self):
+        self.output_space_changed.clear()
         async with asyncio.timeout(self.io_timeout):
-            await self.credit_changed.wait()
+            await self.output_space_changed.wait()
 
     async def read_output(self):
         while True:
-            while not self.credit:
-                await self.wait_for_credit()
-            data = await self.process.stdout.read(min(16384, self.credit))
+            while not self.output_bytes_available:
+                await self.wait_for_output_space()
+            data = await self.process.stdout.read(
+                min(self.max_output_chunk_size, self.output_bytes_available)
+            )
             if not data:
                 break
-            self.credit -= len(data)
+            self.output_bytes_available -= len(data)
             async with asyncio.timeout(self.io_timeout):
                 await self.send(bytes_data=data)
-        # EOF says the device has finished, not that xterm has parsed the final data.
+        # SSH EOF does not mean the browser has processed the final output.
+        # Wait for its acknowledgements before closing the WebSocket.
         async with asyncio.timeout(self.io_timeout):
-            while self.credit < self.output_window:
-                await self.wait_for_credit()
+            while self.output_bytes_available < self.max_unacknowledged_output:
+                await self.wait_for_output_space()
 
     async def write_input(self):
         try:
@@ -296,11 +349,12 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         except BrokenPipeError:
             if self.process.returncode is None:
                 raise
-            # A late keystroke after a reported shell exit must not cut off output.
+            # Ignore late input after a confirmed shell exit so the reader
+            # can finish delivering the remaining output.
             self.input_closed = True
 
     async def finish(self, status, code):
-        # The peer may already have disconnected. SSH cleanup has run by this point.
+        # SSH cleanup is complete; notifying the browser is best effort.
         with suppress(TimeoutError, OSError):
             async with asyncio.timeout(self.io_timeout):
                 await self.send(text_data=json.dumps(status))

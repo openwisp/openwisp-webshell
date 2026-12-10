@@ -10,8 +10,6 @@ from openwisp_users.api.urls import get_api_urls
 redirect_view = RedirectView.as_view(url=reverse_lazy("admin:index"))
 
 urlpatterns = [
-    # Register Web Shell first because the admin includes a catch-all route.
-    path("admin/", include("openwisp_webshell.urls")),
     path("admin/", admin.site.urls),
     path("", redirect_view, name="index"),
     path("", include("openwisp_controller.urls")),

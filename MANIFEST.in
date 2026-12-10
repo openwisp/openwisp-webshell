@@ -12,6 +12,5 @@ recursive-exclude * local_settings.py
 recursive-exclude tests *
 # Exclude local trust and credential data from source archives.
 recursive-exclude * *.key *.pem *.crt *.vault_pass
-# Exclude development tooling even when an earlier build cached these paths.
 exclude yarn.lock
 exclude scripts/prepare-assets.cjs

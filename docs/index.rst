@@ -2,8 +2,7 @@ OpenWISP Web Shell
 ==================
 
 OpenWISP Web Shell provides an interactive SSH terminal in the OpenWISP
-admin. It reuses Controller's device permissions and configured SSH
-connections.
+admin.
 
 .. seealso::
 

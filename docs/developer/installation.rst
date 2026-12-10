@@ -150,11 +150,9 @@ credentials are for this disposable container only.
 Build distributions
 -------------------
 
-Yarn's ``package.json`` and ``yarn.lock`` control the terminal
-dependencies. Dependabot checks them through its ``npm`` ecosystem
-configuration. Keep version updates there instead of committing library
-files. The ``staticAssets`` mapping in ``package.json`` lists the browser
-files and licenses that releases must contain.
+Yarn's ``package.json`` and ``yarn.lock`` define the terminal
+dependencies. The ``staticAssets`` mapping lists the browser files and
+licenses included in distributions.
 
 Before building from a checkout, prepare the release assets:
 
@@ -166,17 +164,13 @@ Before building from a checkout, prepare the release assets:
     twine check dist/*
     python tests/package/check_package_assets.py
 
-Asset preparation copies only the listed files into
-``openwisp_webshell/static/webshell/vendor/``. This generated directory is
-ignored by Git. Builds fail if a required asset is missing or differs from
-the installed Yarn dependency. After dependency updates, run preparation
-again before building.
+Asset preparation copies the listed files into
+``openwisp_webshell/static/webshell/vendor/``. The build checks that they
+match the installed dependencies, so run preparation again after updates.
 
-Both the source distribution and wheel include the libraries and licenses.
-A wheel built from the source distribution does not require Node.js, Yarn,
-or network access when its Python build requirements are already
-installed. Users installing the published Python package do not need Yarn
-and can use Django's normal ``collectstatic`` command.
+Both distributions include the prepared libraries and licenses. Users can
+install the published package and run Django's ``collectstatic`` without
+Node.js or Yarn.
 
 .. important::
 

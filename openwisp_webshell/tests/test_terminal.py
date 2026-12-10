@@ -487,7 +487,7 @@ class TestTerminalProtocol(SimpleTestCase):
         with (
             patch.object(consumers, "authorize", return_value=True),
             patch.object(consumers, "connect_to_device", return_value=connection),
-            patch.object(TerminalConsumer, "output_window", 4),
+            patch.object(TerminalConsumer, "max_unacknowledged_output", 4),
         ):
             communicator = await self._connect()
             try:

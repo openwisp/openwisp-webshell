@@ -3,7 +3,7 @@
 from django import template
 from django.urls import reverse
 
-from openwisp_webshell.views import can_open_webshell
+from openwisp_webshell.permissions import has_webshell_permission
 
 register = template.Library()
 
@@ -12,7 +12,7 @@ register = template.Library()
 def webshell_device_actions(context, device):
     request = context["request"]
     return {
-        "can_open": can_open_webshell(request.user, device),
+        "can_open": has_webshell_permission(request.user, device),
         "has_connection": device.webshell_has_connection,
-        "action_url": reverse("webshell:open_terminal", args=[device.pk]),
+        "action_url": reverse("admin:config_device_open_terminal", args=[device.pk]),
     }

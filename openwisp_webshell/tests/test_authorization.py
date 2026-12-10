@@ -22,7 +22,7 @@ from openwisp_controller.connection.models import Credentials, DeviceConnection
 from openwisp_controller.connection.tests.utils import CreateConnectionsMixin
 from openwisp_webshell.admin import WebshellDeviceAdminMixin, register_device_admin
 from openwisp_webshell.channels.consumers import TerminalConsumer, authorize
-from openwisp_webshell.views import can_open_webshell
+from openwisp_webshell.permissions import has_webshell_permission
 
 
 class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
@@ -42,7 +42,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
         # became CSRF-exempt.
         client = Client(enforce_csrf_checks=True)
         client.force_login(self.user)
-        url = reverse("webshell:open_terminal", args=[self.device.pk])
+        url = reverse("admin:config_device_open_terminal", args=[self.device.pk])
         self.assertEqual(url, f"/admin/config/device/{self.device.pk}/webshell/")
         response = client.post(
             url, {"hostname": "192.0.2.99", "password": "submitted-secret"}
@@ -64,7 +64,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
     def test_bookmarked_page_renders_idle_until_the_user_starts_a_session(self):
         self.client.force_login(self.user)
         response = self.client.get(
-            reverse("webshell:open_terminal", args=[self.device.pk])
+            reverse("admin:config_device_open_terminal", args=[self.device.pk])
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-autostart="false"')
@@ -88,11 +88,11 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
         )
         self.client.force_login(manager)
         response = self.client.post(
-            reverse("webshell:open_terminal", args=[unmanaged_device.pk])
+            reverse("admin:config_device_open_terminal", args=[unmanaged_device.pk])
         )
         self.assertEqual(response.status_code, 404)
         response = self.client.get(
-            reverse("webshell:open_terminal", args=[unmanaged_device.pk])
+            reverse("admin:config_device_open_terminal", args=[unmanaged_device.pk])
         )
         self.assertEqual(response.status_code, 404)
         self.assertEqual(async_to_sync(authorize)(manager, unmanaged_device.pk), False)
@@ -132,14 +132,14 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
         self._create_org_user(user=manager, organization=self.org, is_admin=True)
         self.client.force_login(manager)
         response = self.client.post(
-            reverse("webshell:open_terminal", args=[self.device.pk])
+            reverse("admin:config_device_open_terminal", args=[self.device.pk])
         )
         self.assertEqual(response.status_code, 403)
         self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), False)
 
     def test_inactive_user_is_rejected(self):
         self.user.is_active = False
-        self.assertEqual(can_open_webshell(self.user, self.device), False)
+        self.assertEqual(has_webshell_permission(self.user, self.device), False)
 
     def test_admin_page_preserves_shell_action(self):
         self._create_device_connection(
@@ -156,7 +156,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
         self.device.deactivate()
         self.client.force_login(self.user)
         response = self.client.post(
-            reverse("webshell:open_terminal", args=[self.device.pk])
+            reverse("admin:config_device_open_terminal", args=[self.device.pk])
         )
         self.assertEqual(response.status_code, 403)
         self.assertEqual(async_to_sync(authorize)(self.user, self.device.pk), False)
@@ -290,7 +290,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
     def test_terminal_page_uses_admin_layout(self):
         self.client.force_login(self.user)
         response = self.client.post(
-            reverse("webshell:open_terminal", args=[self.device.pk])
+            reverse("admin:config_device_open_terminal", args=[self.device.pk])
         )
         self.assertContains(response, 'id="menu"')
         self.assertContains(response, 'id="terminal"')
@@ -298,7 +298,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
 
     def test_terminal_page_uses_admin_url_and_loads_notifications(self):
         self.client.force_login(self.user)
-        url = reverse("webshell:open_terminal", args=[self.device.pk])
+        url = reverse("admin:config_device_open_terminal", args=[self.device.pk])
         self.assertEqual(url.startswith("/admin/"), True)
         response = self.client.post(url)
         self.assertContains(response, 'id="openwisp_notifications"')
@@ -382,7 +382,8 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
         self.client.force_login(self.user)
         response = self.client.get(reverse("admin:config_device_changelist"))
         self.assertNotContains(
-            response, reverse("webshell:open_terminal", args=[self.device.pk])
+            response,
+            reverse("admin:config_device_open_terminal", args=[self.device.pk]),
         )
 
     def test_device_changelist_hides_webshell_without_an_ip_address(self):
@@ -392,7 +393,8 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
         self.client.force_login(self.user)
         response = self.client.get(reverse("admin:config_device_changelist"))
         self.assertNotContains(
-            response, reverse("webshell:open_terminal", args=[self.device.pk])
+            response,
+            reverse("admin:config_device_open_terminal", args=[self.device.pk]),
         )
 
     def test_device_changelist_hides_webshell_when_access_is_denied(self):
@@ -403,14 +405,15 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
         )
         self.client.force_login(self.user)
         with patch(
-            "openwisp_webshell.admin.can_open_webshell",
+            "openwisp_webshell.admin.has_webshell_permission",
             return_value=False,
         ) as can_open:
             response = self.client.get(reverse("admin:config_device_changelist"))
         can_open.assert_called_once_with(self.user, self.device)
         self.assertContains(response, "192.0.2.1")
         self.assertNotContains(
-            response, reverse("webshell:open_terminal", args=[self.device.pk])
+            response,
+            reverse("admin:config_device_open_terminal", args=[self.device.pk]),
         )
 
     def test_registered_device_admin_extension_keeps_its_ip_column(self):
@@ -556,7 +559,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
         )
         self.client.force_login(self.user)
         with patch(
-            "openwisp_webshell.templatetags.webshell.can_open_webshell",
+            "openwisp_webshell.templatetags.webshell.has_webshell_permission",
             return_value=False,
         ):
             response = self.client.get(
@@ -564,7 +567,8 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TransactionTestCase):
             )
         self.assertNotContains(response, "Open Web Shell")
         self.assertNotContains(
-            response, reverse("webshell:open_terminal", args=[self.device.pk])
+            response,
+            reverse("admin:config_device_open_terminal", args=[self.device.pk]),
         )
 
     def test_device_with_enabled_ssh_after_failed_probe_shows_shell_button(self):

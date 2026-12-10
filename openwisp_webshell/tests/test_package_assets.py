@@ -217,7 +217,7 @@ class PackageAssetsTest(unittest.TestCase):
                     import openwisp_webshell
                     import openwisp_webshell.admin
                     import openwisp_webshell.apps
-                    import openwisp_webshell.views
+                    import openwisp_webshell.permissions
 
                     installed = Path(sys.argv[1]).resolve()
                     assert Path(openwisp_webshell.__file__).is_relative_to(installed), (
@@ -229,8 +229,8 @@ class PackageAssetsTest(unittest.TestCase):
                     assert Path(openwisp_webshell.admin.__file__).is_relative_to(installed), (
                         'Admin imported from checkout'
                     )
-                    assert Path(openwisp_webshell.views.__file__).is_relative_to(installed), (
-                        'Views imported from checkout'
+                    assert Path(openwisp_webshell.permissions.__file__).is_relative_to(installed), (
+                        'Permissions imported from checkout'
                     )
 
                     asset = AppDirectoriesFinder().find(

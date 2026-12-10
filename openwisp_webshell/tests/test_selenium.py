@@ -85,7 +85,9 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
 
     def test_bookmarked_page_waits_for_an_explicit_start(self):
         open_windows = set(self.web_driver.window_handles)
-        bookmarked_url = reverse("webshell:open_terminal", args=[self.device.pk])
+        bookmarked_url = reverse(
+            "admin:config_device_open_terminal", args=[self.device.pk]
+        )
         self.web_driver.execute_script(
             "window.open(arguments[0], '_blank');", bookmarked_url
         )
@@ -766,7 +768,7 @@ class TestDeviceChangelistWebShellButton(
         self.assertEqual(button.get_attribute("aria-label"), "Open Web Shell")
         self.assertEqual(
             button.get_attribute("data-webshell-url"),
-            reverse("webshell:open_terminal", args=[self.device.pk]),
+            reverse("admin:config_device_open_terminal", args=[self.device.pk]),
         )
         self.assertNotEqual(button.get_attribute("data-csrf-token"), "")
         glyph = button.find_element(By.CSS_SELECTOR, ".webshell-changelist-glyph")
@@ -801,9 +803,12 @@ class TestDeviceChangelistWebShellButton(
         original_window = self.web_driver.current_window_handle
         self.addCleanup(self._close_shell, original_window)
         button.click()
+        terminal_url = reverse(
+            "admin:config_device_open_terminal", args=[self.device.pk]
+        )
         self.assertEqual(
             submit_form.get_attribute("action"),
-            f"{self.live_server_url}{reverse('webshell:open_terminal', args=[self.device.pk])}",
+            f"{self.live_server_url}{terminal_url}",
         )
         WebDriverWait(self.web_driver, 5).until(EC.number_of_windows_to_be(2))
         shell_window = next(

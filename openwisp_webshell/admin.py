@@ -1,12 +1,17 @@
 from django.contrib import admin
+from django.core.exceptions import PermissionDenied
 from django.db.models import Exists, OuterRef
+from django.http import Http404
 from django.middleware.csrf import get_token
-from django.urls import reverse
+from django.shortcuts import render
+from django.urls import path, reverse
+from django.utils.decorators import method_decorator
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
+from django.views.decorators.http import require_http_methods
 from swapper import load_model
 
-from openwisp_webshell.views import can_open_webshell
+from openwisp_webshell.permissions import has_webshell_permission
 
 Device = load_model("config", "Device")
 DeviceConnection = load_model("connection", "DeviceConnection")
@@ -25,11 +30,13 @@ class WebshellDeviceAdminMixin:
             ip = self.ip(device)
             if (
                 not ip
-                or not can_open_webshell(request.user, device)
+                or not has_webshell_permission(request.user, device)
                 or not device.webshell_has_connection
             ):
                 return ip
-            terminal_url = reverse("webshell:open_terminal", args=[device.pk])
+            terminal_url = reverse(
+                "admin:config_device_open_terminal", args=[device.pk]
+            )
             return format_html(
                 '<span class="webshell-ip">{}'
                 '<button type="button" class="toggle-btn webshell-changelist-button" '
@@ -72,6 +79,35 @@ class WebshellDeviceAdminMixin:
                 )
             )
         )
+
+    def get_urls(self):
+        custom_urls = [
+            path(
+                "<uuid:device_id>/webshell/",
+                self.admin_site.admin_view(self.open_terminal),
+                name="config_device_open_terminal",
+            )
+        ]
+        return custom_urls + super().get_urls()
+
+    @method_decorator(require_http_methods(["GET", "POST"]))
+    def open_terminal(self, request, device_id):
+        device = self.get_object(request, device_id)
+        if device is None:
+            raise Http404
+        # Hide devices outside the manager's organizations, as Controller does.
+        if not request.user.is_superuser and not request.user.is_manager(
+            device.organization_id
+        ):
+            raise Http404
+        if not has_webshell_permission(request.user, device):
+            raise PermissionDenied
+        context = {
+            **self.admin_site.each_context(request),
+            "device": device,
+            "autostart": request.method == "POST",
+        }
+        return render(request, "webshell/terminal.html", context)
 
 
 def register_device_admin():
