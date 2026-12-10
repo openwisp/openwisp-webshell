@@ -2,7 +2,6 @@ from channels.auth import AuthMiddlewareStack
 from channels.routing import ProtocolTypeRouter, URLRouter
 from channels.security.websocket import AllowedHostsOriginValidator
 from django.core.asgi import get_asgi_application
-from django.urls import re_path
 
 django_asgi_app = get_asgi_application()
 
@@ -13,16 +12,8 @@ from openwisp_webshell.channels.routing import (  # noqa: E402
 
 application = ProtocolTypeRouter(
     {
-        "websocket": URLRouter(
-            get_webshell_routes()
-            + [
-                re_path(
-                    r"^",
-                    AllowedHostsOriginValidator(
-                        AuthMiddlewareStack(URLRouter(get_routes()))
-                    ),
-                ),
-            ]
+        "websocket": AllowedHostsOriginValidator(
+            AuthMiddlewareStack(URLRouter(get_routes() + get_webshell_routes()))
         ),
         "http": django_asgi_app,
     }

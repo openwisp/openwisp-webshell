@@ -5,10 +5,9 @@ import threading
 from unittest.mock import AsyncMock, Mock, patch
 
 import asyncssh
-from asgiref.sync import sync_to_async
 from django.test import SimpleTestCase, override_settings
 
-from openwisp_webshell.ssh import open_ssh, resolve_parameters
+from openwisp_webshell.ssh import connect_to_device, get_connection_parameters
 
 
 class TestSSHAdapter(SimpleTestCase):
@@ -29,7 +28,7 @@ class TestSSHAdapter(SimpleTestCase):
                 return_value=selected,
             ) as get_working,
         ):
-            host, port, params = await resolve_parameters("device-id")
+            host, port, params = await get_connection_parameters("device-id")
         self.assertEqual((host, port), ("2001:db8::1", 2222))
         self.assertEqual(params["password"], "secret")
         get_working.assert_called_once_with(get_device.return_value)
@@ -46,14 +45,14 @@ class TestSSHAdapter(SimpleTestCase):
             ),
         ):
             with self.assertRaises(OSError):
-                await resolve_parameters("device-id")
+                await get_connection_parameters("device-id")
         selected.disconnect.assert_called_once_with()
 
     @override_settings(OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE="/tmp/opencode/hosts.txt")
     async def test_password_disables_agent_and_default_keys(self):
         with (
             patch(
-                "openwisp_webshell.ssh.resolve_parameters",
+                "openwisp_webshell.ssh.get_connection_parameters",
                 AsyncMock(
                     return_value=(
                         "192.0.2.10",
@@ -64,7 +63,7 @@ class TestSSHAdapter(SimpleTestCase):
             ),
             patch("openwisp_webshell.ssh.asyncssh.connect", AsyncMock()) as connect,
         ):
-            await open_ssh("device-id")
+            await connect_to_device("device-id")
         options = connect.call_args.kwargs
         self.assertEqual(options["password"], "secret")
         self.assertEqual(options["client_keys"], [])
@@ -76,7 +75,7 @@ class TestSSHAdapter(SimpleTestCase):
     async def test_private_key_stays_in_backend(self):
         with (
             patch(
-                "openwisp_webshell.ssh.resolve_parameters",
+                "openwisp_webshell.ssh.get_connection_parameters",
                 AsyncMock(
                     return_value=(
                         "192.0.2.10",
@@ -92,7 +91,7 @@ class TestSSHAdapter(SimpleTestCase):
             patch("openwisp_webshell.ssh.asyncssh.import_private_key") as import_key,
             patch("openwisp_webshell.ssh.asyncssh.connect", AsyncMock()) as connect,
         ):
-            await open_ssh("device-id")
+            await connect_to_device("device-id")
         import_key.assert_called_once_with("private-key", "secret")
         self.assertEqual(
             connect.call_args.kwargs["client_keys"], [import_key.return_value]
@@ -119,7 +118,7 @@ class TestSSHAdapter(SimpleTestCase):
         )
         try:
             with patch(
-                "openwisp_webshell.ssh.resolve_parameters",
+                "openwisp_webshell.ssh.get_connection_parameters",
                 AsyncMock(
                     return_value=(
                         "127.0.0.1",
@@ -128,7 +127,7 @@ class TestSSHAdapter(SimpleTestCase):
                     )
                 ),
             ):
-                connecting = asyncio.create_task(open_ssh("synthetic-device"))
+                connecting = asyncio.create_task(connect_to_device("synthetic-device"))
                 await asyncio.wait_for(authenticating.wait(), timeout=5)
                 connecting.cancel()
                 with self.assertRaises(asyncio.CancelledError):
@@ -166,7 +165,7 @@ class TestSSHAdapter(SimpleTestCase):
                 side_effect=delayed_probe,
             ),
         ):
-            task = asyncio.create_task(resolve_parameters("synthetic-device"))
+            task = asyncio.create_task(get_connection_parameters("synthetic-device"))
             try:
                 self.assertEqual(await asyncio.to_thread(started.wait, 5), True)
                 task.cancel()
@@ -177,8 +176,9 @@ class TestSSHAdapter(SimpleTestCase):
             finally:
                 release.set()
 
-    async def test_abandoned_probes_count_towards_capacity_without_blocking_auth(self):
-        started = threading.Semaphore(0)
+    async def test_controller_probes_run_sequentially_without_blocking_event_loop(self):
+        first_started = threading.Event()
+        second_started = threading.Event()
         release = threading.Event()
         selected = Mock()
         transport = selected.connector_instance.shell.get_transport.return_value
@@ -188,9 +188,12 @@ class TestSSHAdapter(SimpleTestCase):
         )
 
         def delayed_probe(device):
-            started.release()
-            if not release.wait(timeout=5):
-                raise TimeoutError("Test did not release its probes")
+            if not first_started.is_set():
+                first_started.set()
+                if not release.wait(timeout=5):
+                    raise TimeoutError("Test did not release the first probe")
+            else:
+                second_started.set()
             return selected
 
         with (
@@ -200,24 +203,20 @@ class TestSSHAdapter(SimpleTestCase):
                 side_effect=delayed_probe,
             ),
         ):
-            abandoned = asyncio.create_task(resolve_parameters("abandoned-device"))
-            pending = asyncio.create_task(resolve_parameters("pending-device"))
+            first = asyncio.create_task(get_connection_parameters("first-device"))
+            second = None
             try:
+                self.assertEqual(await asyncio.to_thread(first_started.wait, 1), True)
+                second = asyncio.create_task(get_connection_parameters("second-device"))
                 self.assertEqual(
-                    await asyncio.to_thread(started.acquire, True, 0.5), True
+                    await asyncio.to_thread(second_started.wait, 0.1),
+                    False,
+                    "A second Controller probe must wait for the first to finish.",
                 )
-                self.assertEqual(
-                    await asyncio.to_thread(started.acquire, True, 0.5), True
-                )
-                abandoned.cancel()
-                with self.assertRaises(asyncio.CancelledError):
-                    await abandoned
-                self.assertEqual(
-                    await asyncio.wait_for(sync_to_async(lambda: "authorized")(), 0.5),
-                    "authorized",
-                )
-                with self.assertRaisesRegex(RuntimeError, "SSH probe capacity"):
-                    await asyncio.wait_for(resolve_parameters("excess-device"), 0.5)
             finally:
                 release.set()
-                await asyncio.gather(abandoned, pending, return_exceptions=True)
+                await first
+                if second is not None:
+                    await second
+            self.assertEqual(second_started.is_set(), True)
+            self.assertEqual(selected.disconnect.call_count, 2)

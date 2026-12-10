@@ -197,7 +197,6 @@ function start() {
   }, 10000);
   peer.binaryType = "arraybuffer";
   const errors = {
-    busy: output.busy,
     setup_timeout: output.timeout,
     stalled: output.stalled,
     device_lost: output.deviceLost,

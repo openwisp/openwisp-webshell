@@ -14,14 +14,13 @@ from django.db import DatabaseError
 
 from openwisp_controller.connection.exceptions import NoWorkingDeviceConnectionError
 
-from ..ssh import Device, ProbeBusy, open_ssh
+from ..ssh import Device, connect_to_device
 from ..views import can_open_webshell
 
 logger = logging.getLogger(__name__)
 
 # Daphne's Autobahn sender accepts 1000 and application close codes only.
 CLOSE_FAILED = 4500
-CLOSE_BUSY = 4503
 
 
 @database_sync_to_async
@@ -119,7 +118,7 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         code = 1000
         try:
             async with asyncio.timeout(self.setup_timeout):
-                self.connection = await open_ssh(self.device_id)
+                self.connection = await connect_to_device(self.device_id)
                 self.process = await self.connection.create_process(
                     term_type="xterm-256color",
                     term_size=(80, 24),
@@ -129,9 +128,6 @@ class TerminalConsumer(AsyncWebsocketConsumer):
             async with asyncio.timeout(self.io_timeout):
                 await self.send(text_data=json.dumps({"status": "ready"}))
             await self.relay()
-        except ProbeBusy:
-            status = {"status": "error", "reason": "busy"}
-            code = CLOSE_BUSY
         except NoWorkingDeviceConnectionError:
             status = {"status": "error", "reason": "no_connection"}
             code = CLOSE_FAILED

@@ -3,11 +3,11 @@
 import asyncio
 import threading
 from unittest.mock import AsyncMock, Mock, patch
+from uuid import uuid4
 
 import asyncssh
 from asgiref.sync import sync_to_async
 from channels.layers import get_channel_layer
-from channels.routing import URLRouter
 from channels.testing import WebsocketCommunicator
 from django.contrib.auth.models import AnonymousUser
 from django.db import DatabaseError
@@ -18,7 +18,6 @@ from openwisp_controller.connection.exceptions import NoWorkingDeviceConnectionE
 from openwisp_webshell.channels import consumers
 from openwisp_webshell.channels.consumers import TerminalConsumer
 from openwisp_webshell.channels.routing import get_routes
-from openwisp_webshell.ssh import ProbeBusy
 
 
 class TestTerminalProtocol(SimpleTestCase):
@@ -34,7 +33,7 @@ class TestTerminalProtocol(SimpleTestCase):
     async def test_unauthorized_socket_never_connects_to_ssh(self):
         with (
             patch.object(consumers, "authorize", AsyncMock(return_value=False)),
-            patch.object(consumers, "open_ssh") as open_ssh,
+            patch.object(consumers, "connect_to_device") as connect,
         ):
             communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
             communicator.scope.update(
@@ -43,7 +42,7 @@ class TestTerminalProtocol(SimpleTestCase):
             )
             connected, code = await communicator.connect()
             self.assertEqual((connected, code), (False, 4403))
-            open_ssh.assert_not_called()
+            connect.assert_not_called()
 
     async def test_disconnect_during_connect_cancels_connection_task(self):
         started = asyncio.Event()
@@ -58,7 +57,7 @@ class TestTerminalProtocol(SimpleTestCase):
 
         with (
             patch.object(consumers, "authorize", AsyncMock(return_value=True)),
-            patch.object(consumers, "open_ssh", stalled_connection),
+            patch.object(consumers, "connect_to_device", stalled_connection),
         ):
             communicator = await self._connect()
             await asyncio.wait_for(started.wait(), 1)
@@ -74,7 +73,7 @@ class TestTerminalProtocol(SimpleTestCase):
 
         with (
             patch.object(consumers, "authorize", stalled_authorization),
-            patch.object(consumers, "open_ssh") as open_ssh,
+            patch.object(consumers, "connect_to_device") as connect,
         ):
             communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
             communicator.scope.update(
@@ -88,7 +87,7 @@ class TestTerminalProtocol(SimpleTestCase):
                 )
                 done, _ = await asyncio.wait((communicator.future,), timeout=0.15)
                 self.assertEqual(communicator.future in done, True)
-                open_ssh.assert_not_called()
+                connect.assert_not_called()
             finally:
                 communicator.future.cancel()
                 await asyncio.gather(communicator.future, return_exceptions=True)
@@ -102,7 +101,7 @@ class TestTerminalProtocol(SimpleTestCase):
         with (
             patch.object(consumers, "authorize", AsyncMock(return_value=True)),
             patch(
-                "openwisp_webshell.channels.consumers.open_ssh",
+                "openwisp_webshell.channels.consumers.connect_to_device",
                 AsyncMock(return_value=connection),
             ),
         ):
@@ -136,7 +135,7 @@ class TestTerminalProtocol(SimpleTestCase):
         with (
             patch.object(consumers, "authorize", AsyncMock(return_value=True)),
             patch(
-                "openwisp_webshell.channels.consumers.open_ssh",
+                "openwisp_webshell.channels.consumers.connect_to_device",
                 AsyncMock(return_value=connection),
             ),
         ):
@@ -159,7 +158,7 @@ class TestTerminalProtocol(SimpleTestCase):
         with (
             patch.object(consumers, "authorize", AsyncMock(return_value=True)),
             patch(
-                "openwisp_webshell.channels.consumers.open_ssh",
+                "openwisp_webshell.channels.consumers.connect_to_device",
                 AsyncMock(side_effect=OSError("sensitive-password")),
             ),
         ):
@@ -184,7 +183,7 @@ class TestTerminalProtocol(SimpleTestCase):
         with (
             patch.object(consumers, "authorize", AsyncMock(return_value=True)),
             patch(
-                "openwisp_webshell.channels.consumers.open_ssh",
+                "openwisp_webshell.channels.consumers.connect_to_device",
                 AsyncMock(return_value=connection),
             ),
         ):
@@ -210,7 +209,7 @@ class TestTerminalProtocol(SimpleTestCase):
         with (
             patch.object(consumers, "authorize", AsyncMock(return_value=True)),
             patch(
-                "openwisp_webshell.channels.consumers.open_ssh",
+                "openwisp_webshell.channels.consumers.connect_to_device",
                 AsyncMock(return_value=connection),
             ),
         ):
@@ -262,7 +261,7 @@ class TestTerminalProtocol(SimpleTestCase):
             ),
             patch.object(consumers, "authorize", AsyncMock(return_value=True)),
             patch(
-                "openwisp_webshell.channels.consumers.open_ssh",
+                "openwisp_webshell.channels.consumers.connect_to_device",
                 AsyncMock(return_value=connection),
             ),
         ):
@@ -299,7 +298,7 @@ class TestTerminalProtocol(SimpleTestCase):
         connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", return_value=True),
-            patch.object(consumers, "open_ssh", return_value=connection),
+            patch.object(consumers, "connect_to_device", return_value=connection),
         ):
             communicator = await self._connect()
             await communicator.receive_json_from()
@@ -325,7 +324,7 @@ class TestTerminalProtocol(SimpleTestCase):
         connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", return_value=True),
-            patch.object(consumers, "open_ssh", return_value=connection),
+            patch.object(consumers, "connect_to_device", return_value=connection),
             patch.object(TerminalConsumer, "setup_timeout", 0.05, create=True),
         ):
             communicator = await self._connect()
@@ -353,7 +352,7 @@ class TestTerminalProtocol(SimpleTestCase):
         connection.wait_closed = AsyncMock(side_effect=wait_closed)
         with (
             patch.object(consumers, "authorize", return_value=True),
-            patch.object(consumers, "open_ssh", return_value=connection),
+            patch.object(consumers, "connect_to_device", return_value=connection),
             patch.object(TerminalConsumer, "close_timeout", 0.05, create=True),
         ):
             communicator = await self._connect()
@@ -376,7 +375,7 @@ class TestTerminalProtocol(SimpleTestCase):
         connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", return_value=True),
-            patch.object(consumers, "open_ssh", return_value=connection),
+            patch.object(consumers, "connect_to_device", return_value=connection),
             patch.object(TerminalConsumer, "io_timeout", 0.05, create=True),
         ):
             communicator = await self._connect()
@@ -414,7 +413,7 @@ class TestTerminalProtocol(SimpleTestCase):
         connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", return_value=True),
-            patch.object(consumers, "open_ssh", return_value=connection),
+            patch.object(consumers, "connect_to_device", return_value=connection),
         ):
             communicator = await self._connect()
             await communicator.receive_json_from()
@@ -455,7 +454,7 @@ class TestTerminalProtocol(SimpleTestCase):
         connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", return_value=True),
-            patch.object(consumers, "open_ssh", return_value=connection),
+            patch.object(consumers, "connect_to_device", return_value=connection),
         ):
             communicator = await self._connect()
             await communicator.receive_json_from()
@@ -497,7 +496,7 @@ class TestTerminalProtocol(SimpleTestCase):
         connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", return_value=True),
-            patch.object(consumers, "open_ssh", return_value=connection),
+            patch.object(consumers, "connect_to_device", return_value=connection),
             patch.object(TerminalConsumer, "output_window", 4),
         ):
             communicator = await self._connect()
@@ -518,56 +517,6 @@ class TestTerminalProtocol(SimpleTestCase):
             finally:
                 await communicator.disconnect()
 
-    @override_settings(ALLOWED_HOSTS=["localhost"])
-    async def test_capacity_is_checked_before_session_authentication(self):
-        auth_pending = asyncio.Event()
-
-        def middleware(application):
-            async def wrapped(scope, receive, send):
-                auth_pending.set()
-                await asyncio.Future()
-
-            return wrapped
-
-        with (
-            patch("openwisp_webshell.channels.routing.AuthMiddlewareStack", middleware),
-            patch("openwisp_webshell.channels.routing.SESSION_LIMIT", 1, create=True),
-            patch("openwisp_webshell.channels.routing.logger.warning") as warning,
-        ):
-            application = URLRouter(get_routes())
-            headers = [(b"origin", b"http://localhost")]
-            socket_path = "/ws/webshell/9d430c8d-0557-4a64-9a47-7fe673e0d69f/"
-            existing = WebsocketCommunicator(application, socket_path, headers=headers)
-            excess = WebsocketCommunicator(application, socket_path, headers=headers)
-            await existing.send_input({"type": "websocket.connect"})
-            await asyncio.wait_for(auth_pending.wait(), 1)
-            try:
-                await excess.send_input({"type": "websocket.connect"})
-                self.assertEqual(await excess.receive_nothing(timeout=0.15), False)
-                self.assertEqual(
-                    (await excess.receive_output())["type"], "websocket.accept"
-                )
-                self.assertEqual(
-                    await excess.receive_json_from(),
-                    {"status": "error", "reason": "busy"},
-                )
-                self.assertEqual((await excess.receive_output())["code"], 4503)
-                warning.assert_called_once()
-                (message,) = warning.call_args.args
-                context = warning.call_args.kwargs["extra"]
-                self.assertEqual(message, "Web Shell session rejected")
-                self.assertEqual(
-                    context["webshell_failure_reason"], "capacity_rejected"
-                )
-                self.assertNotIn("webshell_user_id", context)
-                self.assertNotIn("webshell_device_id", context)
-            finally:
-                existing.future.cancel()
-                excess.future.cancel()
-                await asyncio.gather(
-                    existing.future, excess.future, return_exceptions=True
-                )
-
     async def test_authorization_failure_closes_without_connecting_to_ssh(self):
         async def stalled_authorization(user, device_id):
             await asyncio.Future()
@@ -576,7 +525,7 @@ class TestTerminalProtocol(SimpleTestCase):
             user = Mock(pk=123)
             with (
                 patch.object(consumers, "authorize", side_effect=side_effect),
-                patch.object(consumers, "open_ssh") as open_ssh,
+                patch.object(consumers, "connect_to_device") as connect,
                 patch.object(TerminalConsumer, "authorization_timeout", 0.05),
                 patch.object(consumers.logger, "warning") as warning,
             ):
@@ -585,7 +534,7 @@ class TestTerminalProtocol(SimpleTestCase):
                     user=user, url_route={"kwargs": {"device_id": "test-device"}}
                 )
                 self.assertEqual(await communicator.connect(), (False, 4500))
-                open_ssh.assert_not_called()
+                connect.assert_not_called()
                 warning.assert_called_once()
                 (message,) = warning.call_args.args
                 context = warning.call_args.kwargs["extra"]
@@ -611,7 +560,7 @@ class TestTerminalProtocol(SimpleTestCase):
         user = Mock(pk=321)
         with (
             patch.object(consumers, "authorize", return_value=False),
-            patch.object(consumers, "open_ssh") as open_ssh,
+            patch.object(consumers, "connect_to_device") as connect,
             patch.object(consumers.logger, "warning") as warning,
         ):
             communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
@@ -619,7 +568,7 @@ class TestTerminalProtocol(SimpleTestCase):
                 user=user, url_route={"kwargs": {"device_id": "test-device"}}
             )
             self.assertEqual(await communicator.connect(), (False, 4403))
-            open_ssh.assert_not_called()
+            connect.assert_not_called()
             warning.assert_called_once()
             (message,) = warning.call_args.args
             context = warning.call_args.kwargs["extra"]
@@ -634,7 +583,7 @@ class TestTerminalProtocol(SimpleTestCase):
         async def check_failure(error, expected_status, expected_code):
             with (
                 patch.object(consumers, "authorize", return_value=True),
-                patch.object(consumers, "open_ssh", side_effect=error),
+                patch.object(consumers, "connect_to_device", side_effect=error),
                 patch.object(consumers.logger, "warning") as warning,
             ):
                 communicator = await self._connect()
@@ -645,18 +594,11 @@ class TestTerminalProtocol(SimpleTestCase):
                     self.assertEqual(
                         (await communicator.receive_output())["code"], expected_code
                     )
-                    if isinstance(error, RuntimeError) and not isinstance(
-                        error, ProbeBusy
-                    ):
+                    if isinstance(error, RuntimeError):
                         warning.assert_called_once()
                         self.assertNotIn("sensitive-password", str(warning.call_args))
                 finally:
                     await communicator.disconnect()
-
-        with self.subTest("probe capacity exhausted"):
-            await check_failure(
-                ProbeBusy(), {"status": "error", "reason": "busy"}, 4503
-            )
 
         with self.subTest("no working connection"):
             await check_failure(
@@ -698,7 +640,7 @@ class TestTerminalProtocol(SimpleTestCase):
             connection.wait_closed = AsyncMock()
             with (
                 patch.object(consumers, "authorize", return_value=True),
-                patch.object(consumers, "open_ssh", return_value=connection),
+                patch.object(consumers, "connect_to_device", return_value=connection),
             ):
                 communicator = await self._connect()
                 try:
@@ -760,7 +702,7 @@ class TestTerminalProtocol(SimpleTestCase):
         connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", return_value=True),
-            patch.object(consumers, "open_ssh", return_value=connection),
+            patch.object(consumers, "connect_to_device", return_value=connection),
             patch.object(TerminalConsumer, "input_queue_size", 1),
         ):
             communicator = await self._connect()
@@ -794,7 +736,7 @@ class TestTerminalProtocol(SimpleTestCase):
         connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", return_value=True),
-            patch.object(consumers, "open_ssh", return_value=connection),
+            patch.object(consumers, "connect_to_device", return_value=connection),
         ):
             communicator = await self._connect()
             try:
@@ -822,7 +764,7 @@ class TestTerminalProtocol(SimpleTestCase):
         connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", return_value=True),
-            patch.object(consumers, "open_ssh", return_value=connection),
+            patch.object(consumers, "connect_to_device", return_value=connection),
         ):
             communicator = await self._connect()
             try:
@@ -853,7 +795,7 @@ class TestTerminalProtocol(SimpleTestCase):
         connection.wait_closed = AsyncMock(side_effect=wait_closed)
         with (
             patch.object(consumers, "authorize", return_value=True),
-            patch.object(consumers, "open_ssh", return_value=connection),
+            patch.object(consumers, "connect_to_device", return_value=connection),
         ):
             communicator = await self._connect()
             self.assertEqual(
@@ -863,3 +805,9 @@ class TestTerminalProtocol(SimpleTestCase):
             await communicator.disconnect()
             connection.close.assert_called_once_with()
             connection.abort.assert_called_once_with()
+
+    def test_route_passes_device_uuid_to_consumer(self):
+        device_id = uuid4()
+        route = get_routes()[0]
+        match = route.resolve(f"ws/webshell/{device_id}/")
+        self.assertEqual(match.kwargs, {"device_id": device_id})
