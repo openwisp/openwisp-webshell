@@ -577,8 +577,9 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.web_driver.execute_script(
             'testSocket.onmessage({data: JSON.stringify({status: "closed"})})'
         )
-        self.assertIn(
-            "Previous terminal output", self.find_element(By.ID, "status").text
+        self.assertEqual(
+            self.find_element(By.ID, "placeholder-message").text,
+            "Session disconnected. Start a new session to reconnect.",
         )
         self.web_driver.execute_script("window.previousTerminal = testTerminal")
         self.find_element(By.ID, "relaunch").click()
@@ -801,8 +802,9 @@ class TestWebShellEndToEnd(WebShellSeleniumMixin, ChannelsLiveServerTestCase):
             lambda driver: driver.find_element(By.ID, "connection-state").text
             == "Session ended"
         )
-        self.assertIn(
-            "Previous terminal output", self.find_element(By.ID, "status").text
+        self.assertEqual(
+            self.find_element(By.ID, "placeholder-message").text,
+            "Session disconnected. Start a new session to reconnect.",
         )
 
 
