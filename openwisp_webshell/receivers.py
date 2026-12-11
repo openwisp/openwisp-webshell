@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from asgiref.sync import async_to_sync
@@ -11,6 +12,9 @@ from swapper import load_model
 User = get_user_model()
 Device = load_model("config", "Device")
 AUTHORIZATION_GROUP = "webshell.authorization"
+# A stalled broker must not hang the transaction commit callback that
+# registered this send. The deadline bounds only this notification.
+AUTHORIZATION_GROUP_SEND_TIMEOUT = 2
 logger = logging.getLogger(__name__)
 
 
@@ -29,9 +33,7 @@ def schedule_authorization_recheck(group, using):
         try:
             layer = get_channel_layer()
             if layer is not None:
-                async_to_sync(layer.group_send)(
-                    group, {"type": "authorization.changed"}
-                )
+                async_to_sync(_send_authorization_recheck)(layer, group)
         except Exception:
             # A channel layer failure must not undo the administrator's change.
             logger.warning("Could not send access change to Web Shell sessions")
@@ -89,3 +91,8 @@ def register_authorization_receivers():
             sender=field.through,
             dispatch_uid=f"webshell.access.{field.through._meta.label_lower}",
         )
+
+
+async def _send_authorization_recheck(layer, group):
+    async with asyncio.timeout(AUTHORIZATION_GROUP_SEND_TIMEOUT):
+        await layer.group_send(group, {"type": "authorization.changed"})

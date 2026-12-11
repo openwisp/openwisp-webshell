@@ -1,5 +1,7 @@
 """Verify commit-aware authorization messages to terminal workers."""
 
+import asyncio
+import time
 from unittest.mock import AsyncMock, Mock, patch
 
 from django.db import transaction
@@ -65,3 +67,33 @@ class TestAuthorizationReceivers(CreateConnectionsMixin, TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             self.user.save(update_fields=["is_active"])
         self.layer.group_send.assert_awaited_once()
+
+    def test_stalled_channel_send_times_out_without_undoing_commit(self):
+        cancelled = []
+
+        async def stalled_send(group, message):
+            try:
+                await asyncio.sleep(5)
+            finally:
+                cancelled.append(True)
+
+        self.layer.group_send.side_effect = stalled_send
+        with (
+            patch.object(receivers, "AUTHORIZATION_GROUP_SEND_TIMEOUT", 0.05),
+            patch.object(receivers.logger, "warning") as warning,
+        ):
+            started = time.monotonic()
+            with self.captureOnCommitCallbacks(execute=True):
+                self._disable_user()
+            elapsed = time.monotonic() - started
+        self.assertLess(
+            elapsed,
+            1,
+            "A stalled channel send must return within the fixed deadline.",
+        )
+        self.assertEqual(cancelled, [True])
+        warning.assert_called_once_with(
+            "Could not send access change to Web Shell sessions"
+        )
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.is_active, False)

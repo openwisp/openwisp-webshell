@@ -1001,6 +1001,7 @@ class TestTerminalProtocol(SimpleTestCase):
                 patch.object(consumers, "connect_to_device") as connect,
                 patch.object(TerminalConsumer, "authorization_timeout", 0.05),
                 patch.object(consumers.logger, "warning") as warning,
+                patch.object(consumers.logger, "error") as error,
             ):
                 communicator = _terminal_communicator(
                     user=user, device_id="test-device"
@@ -1008,9 +1009,10 @@ class TestTerminalProtocol(SimpleTestCase):
                 try:
                     self.assertEqual(await communicator.connect(), (False, 4500))
                     connect.assert_not_called()
-                    warning.assert_called_once()
-                    (message,) = warning.call_args.args
-                    context = warning.call_args.kwargs["extra"]
+                    warning.assert_not_called()
+                    error.assert_called_once()
+                    (message,) = error.call_args.args
+                    context = error.call_args.kwargs["extra"]
                     self.assertEqual(message, "Web Shell session rejected")
                     self.assertEqual(
                         context["webshell_failure_reason"], expected_reason
@@ -1018,8 +1020,8 @@ class TestTerminalProtocol(SimpleTestCase):
                     self.assertEqual(context["webshell_user_id"], 123)
                     self.assertEqual(context["webshell_device_id"], "test-device")
                     self.assertIn("webshell_session_id", context)
-                    self.assertNotIn("database unavailable", str(warning.call_args))
-                    self.assertNotIn("sensitive-password", str(warning.call_args))
+                    self.assertNotIn("database unavailable", str(error.call_args))
+                    self.assertNotIn("sensitive-password", str(error.call_args))
                 finally:
                     await communicator.disconnect()
 
@@ -1324,6 +1326,7 @@ class TestTerminalProtocol(SimpleTestCase):
                 patch.object(consumers, "connect_to_device", return_value=connection),
                 patch.object(TerminalConsumer, "authorization_timeout", 0.05),
                 patch.object(consumers.logger, "warning") as warning,
+                patch.object(consumers.logger, "error") as error,
             ):
                 communicator = await self._connect()
                 try:
@@ -1342,8 +1345,9 @@ class TestTerminalProtocol(SimpleTestCase):
                         (await communicator.receive_output())["code"], 4500
                     )
                     connection.close.assert_called_once_with()
-                    warning.assert_called_once()
-                    self.assertNotIn("database secret", str(warning.call_args))
+                    error.assert_called_once()
+                    warning.assert_not_called()
+                    self.assertNotIn("database secret", str(error.call_args))
                 finally:
                     await communicator.disconnect()
 
@@ -1390,3 +1394,44 @@ class TestTerminalProtocol(SimpleTestCase):
                     consumers.AUTHORIZATION_GROUP,
                 },
             )
+
+    async def test_revocation_during_pty_creation_denies_without_ready_or_output(self):
+        revoked = asyncio.Event()
+
+        async def authorize_until_revoked(user, device_id):
+            return not revoked.is_set()
+
+        async def stalled_output(size):
+            await asyncio.Future()
+
+        connection, process = _mock_ssh_session(read_output=stalled_output)
+
+        async def create_process_after_revocation(**kwargs):
+            revoked.set()
+            return process
+
+        connection.create_process = AsyncMock(
+            side_effect=create_process_after_revocation
+        )
+        with (
+            patch.object(consumers, "authorize", authorize_until_revoked),
+            patch.object(consumers, "connect_to_device", return_value=connection),
+            patch.object(consumers.logger, "warning") as warning,
+        ):
+            communicator = await self._connect()
+            try:
+                status = await communicator.receive_json_from(timeout=5)
+                self.assertEqual(
+                    status,
+                    {"status": "error", "reason": "authorization_revoked"},
+                    "Revocation during PTY creation must deny the session "
+                    "instead of sending ready.",
+                )
+                self.assertEqual((await communicator.receive_output())["code"], 4403)
+                process.stdout.read.assert_not_awaited()
+                process.stdin.write.assert_not_called()
+                connection.close.assert_called_once_with()
+                warning.assert_called_once()
+                self.assertEqual(warning.call_args.args, ("Web Shell access revoked",))
+            finally:
+                await communicator.disconnect()

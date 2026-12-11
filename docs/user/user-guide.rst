@@ -30,6 +30,11 @@ default, this includes users in the Administrator and Operator groups.
 Users can only access devices in organizations they administer. Superusers
 can access devices across all organizations.
 
+Opening the terminal page in the Django admin also requires staff status,
+because Django admin only allows staff users to access its pages. This is
+an admin page requirement only. Web Shell does not add a separate
+staff-status rule to the WebSocket connection.
+
 To grant Web Shell access to other users, assign them the permission to
 create device commands in the OpenWISP admin.
 

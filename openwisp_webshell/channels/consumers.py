@@ -175,8 +175,10 @@ class TerminalConsumer(AsyncWebsocketConsumer):
             "webshell_failure_reason": failure_reason,
         }
 
-    async def log_rejection(self, failure_reason):
-        logger.warning(
+    async def log_rejection(self, failure_reason, *, unavailable=False):
+        # Database and timeout failures are server problems, not user denials.
+        log = logger.error if unavailable else logger.warning
+        log(
             "Web Shell session rejected",
             extra=self.get_rejection_log_context(failure_reason),
         )
@@ -186,11 +188,11 @@ class TerminalConsumer(AsyncWebsocketConsumer):
             async with asyncio.timeout(self.authorization_timeout):
                 allowed = await authorize(self.scope["user"], self.device_id)
         except DatabaseError:
-            await self.log_rejection("authorization_database_error")
+            await self.log_rejection("authorization_database_error", unavailable=True)
             await self.close(code=CLOSE_FAILED)
             return False
         except TimeoutError:
-            await self.log_rejection("authorization_timeout")
+            await self.log_rejection("authorization_timeout", unavailable=True)
             await self.close(code=CLOSE_FAILED)
             return False
         if not allowed:
@@ -287,6 +289,9 @@ class TerminalConsumer(AsyncWebsocketConsumer):
                     encoding=None,
                     stderr=asyncio.subprocess.STDOUT,
                 )
+            # Access may have been revoked while the PTY was opening. Recheck
+            # before sending ready so a revoked user gets no terminal relay.
+            await self.check_authorization()
             async with asyncio.timeout(self.io_timeout):
                 await self.send(text_data=json.dumps({"status": "ready"}))
             await self.relay_authorized()
@@ -307,9 +312,7 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         except AuthorizationUnavailable:
             status = {"status": "error", "reason": "authorization_unavailable"}
             code = CLOSE_FAILED
-            logger.warning(
-                "Web Shell authorization unavailable", extra=self.log_context
-            )
+            logger.error("Web Shell authorization unavailable", extra=self.log_context)
         except NoWorkingDeviceConnectionError:
             status = {"status": "error", "reason": "no_connection"}
             code = CLOSE_FAILED
