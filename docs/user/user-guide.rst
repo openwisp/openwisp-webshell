@@ -23,16 +23,15 @@ Requirements
 Managing Web Shell Access
 -------------------------
 
-Users who can :doc:`send commands to a device
-</controller/user/shell-commands>` can also access its Web Shell. By
-default, this includes users in the Administrator and Operator groups.
+Web Shell access requires the dedicated **Can open web shell** permission.
+This permission is separate from the permission to :doc:`send commands to
+a device </controller/user/shell-commands>`, and it is not controlled by
+the organization's command policy. For example, an organization that
+allows only the predefined reboot command can still allow Web Shell access
+to users who have this permission.
 
-Web Shell access also requires the organization's command policy to allow
-custom commands. An organization that allows only predefined commands,
-such as reboot, does not allow Web Shell access. This applies to
-superusers as well. To enable Web Shell for such an organization, allow
-custom commands for the organization with the
-``OPENWISP_CONTROLLER_ORGANIZATION_ENABLED_COMMANDS`` setting.
+By default, users in the Administrator and Operator groups have the **Can
+open web shell** permission.
 
 Users can only access devices in organizations they administer. Superusers
 can access devices across all organizations.
@@ -42,11 +41,13 @@ because Django admin only allows staff users to access its pages. This is
 an admin page requirement only. Web Shell does not add a separate
 staff-status rule to the WebSocket connection.
 
-To grant Web Shell access to other users, assign them the permission to
-create device commands in the OpenWISP admin.
+To grant Web Shell access to other users, assign them the **Can open web
+shell** permission in the OpenWISP admin. You can assign it directly to a
+user or through a group. Users who only have the permission to create
+device commands cannot open Web Shell.
 
-To revoke access, remove this permission or the user's access to the
-device's organization.
+To revoke access, remove the **Can open web shell** permission or the
+user's access to the device's organization.
 
 .. important::
 

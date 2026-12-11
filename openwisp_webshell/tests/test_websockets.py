@@ -13,7 +13,7 @@ from asgiref.sync import async_to_sync, sync_to_async
 from channels.layers import get_channel_layer
 from channels.testing import WebsocketCommunicator
 from django.conf import settings
-from django.contrib.auth.models import AnonymousUser
+from django.contrib.auth.models import AnonymousUser, Permission
 from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
@@ -257,7 +257,7 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
     def test_superuser_can_open_socket(self):
         self.assertEqual(async_to_sync(authorize)(self.user, self.device.pk), True)
 
-    def test_staff_manager_without_command_permission_cannot_open_socket(self):
+    def test_staff_manager_without_webshell_permission_cannot_open_socket(self):
         manager = self._create_user(is_staff=True)
         self._create_org_user(user=manager, organization=self.org, is_admin=True)
         self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), False)
@@ -447,10 +447,10 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
         manager = self._create_administrator(
             organizations=[self.org], username="manager"
         )
-        self.assertEqual(manager.has_perm("connection.add_command"), True)
+        self.assertEqual(manager.has_perm("connection.open_webshell"), True)
         group = manager.groups.get(name="Administrator")
         permission = group.permissions.get(
-            content_type__app_label="connection", codename="add_command"
+            content_type__app_label="connection", codename="open_webshell"
         )
 
         def revoke_permission():
@@ -494,16 +494,16 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
         self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), False)
         self.assertEqual(async_to_sync(authorize)(self.user, self.device.pk), False)
 
-    def test_revoking_command_permission_closes_terminal(self):
+    def test_revoking_webshell_permission_closes_terminal(self):
         manager = self._create_administrator(
             organizations=[self.org], username="manager"
         )
-        self.assertEqual(manager.has_perm("connection.add_command"), True)
+        self.assertEqual(manager.has_perm("connection.open_webshell"), True)
         group = manager.groups.get(name="Administrator")
         permission = group.permissions.get(
             content_type__app_label="connection",
             content_type__model="command",
-            codename="add_command",
+            codename="open_webshell",
         )
 
         def revoke_permission():
@@ -517,7 +517,7 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
         operator.save(update_fields=["is_staff"])
         group = operator.groups.get(name="Operator")
         permission = group.permissions.get(
-            content_type__app_label="connection", codename="add_command"
+            content_type__app_label="connection", codename="open_webshell"
         )
 
         def revoke_permission():
@@ -539,10 +539,24 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
                 )
             probe.assert_not_called()
 
-    def test_organization_without_custom_commands_cannot_open_socket(self):
+    def test_webshell_permission_controls_socket_regardless_of_command_policy(self):
         manager = self._create_administrator(
-            organizations=[self.org], username="custom-policy-manager"
+            organizations=[self.org], username="dedicated-manager"
         )
+        group = manager.groups.get(name="Administrator")
+        # The default groups cannot model a user who has the dedicated
+        # permission but not the command permission, so the command
+        # grant is removed directly to create that case.
+        group.permissions.remove(
+            group.permissions.get(
+                content_type__app_label="connection",
+                content_type__model="command",
+                codename="add_command",
+            )
+        )
+        manager = type(manager).objects.get(pk=manager.pk)
+        self.assertEqual(manager.has_perm("connection.add_command"), False)
+        self.assertEqual(manager.has_perm("connection.open_webshell"), True)
 
         async def assert_socket_rejected_without_ssh_start(user):
             communicator = _terminal_communicator(user=user, device_id=self.device.pk)
@@ -555,21 +569,55 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
                 finally:
                     await communicator.disconnect()
 
-        self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), True)
-        with patch.dict(ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ("reboot",)}):
-            self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), False)
-            # Superuser status does not override the organization policy.
-            self.assertEqual(async_to_sync(authorize)(self.user, self.device.pk), False)
-            with patch.object(
-                consumers.DeviceConnection, "get_working_connection"
-            ) as probe:
-                with self.assertRaises(PermissionDenied):
-                    async_to_sync(consumers.get_connection_parameters)(
-                        manager, self.device.pk
-                    )
-                probe.assert_not_called()
-            async_to_sync(assert_socket_rejected_without_ssh_start)(manager)
-        self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), True)
+        with self.subTest("only the predefined reboot command is allowed"):
+            with patch.dict(
+                ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ("reboot",)}
+            ):
+                self.assertEqual(
+                    async_to_sync(authorize)(manager, self.device.pk), True
+                )
+                self.assertEqual(
+                    async_to_sync(authorize)(self.user, self.device.pk), True
+                )
+
+        with self.subTest("no commands are allowed"):
+            with patch.dict(ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ()}):
+                self.assertEqual(
+                    async_to_sync(authorize)(manager, self.device.pk), True
+                )
+
+        group = manager.groups.get(name="Administrator")
+        # Restore the command grant removed above, then remove the
+        # dedicated grant. The default groups cannot model a user who
+        # keeps the command permission but lacks the dedicated Web
+        # Shell permission, so the grants are changed directly here.
+        group.permissions.add(
+            Permission.objects.get(
+                content_type__app_label="connection",
+                content_type__model="command",
+                codename="add_command",
+            )
+        )
+        group.permissions.remove(
+            group.permissions.get(
+                content_type__app_label="connection",
+                content_type__model="command",
+                codename="open_webshell",
+            )
+        )
+        manager = type(manager).objects.get(pk=manager.pk)
+        self.assertEqual(manager.has_perm("connection.add_command"), True)
+        self.assertEqual(manager.has_perm("connection.open_webshell"), False)
+        self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), False)
+        with patch.object(
+            consumers.DeviceConnection, "get_working_connection"
+        ) as probe:
+            with self.assertRaises(PermissionDenied):
+                async_to_sync(consumers.get_connection_parameters)(
+                    manager, self.device.pk
+                )
+            probe.assert_not_called()
+        async_to_sync(assert_socket_rejected_without_ssh_start)(manager)
 
 
 class TestTerminalProtocol(SimpleTestCase):

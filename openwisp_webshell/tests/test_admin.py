@@ -2,18 +2,29 @@
 
 from unittest.mock import patch
 
+from django.apps import apps
 from django.conf import settings
 from django.contrib import admin
+from django.contrib.auth.models import Group, Permission
+from django.contrib.contenttypes.models import ContentType
 from django.db import connection
+from django.db.migrations.loader import MigrationLoader
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from swapper import load_model
 
 from openwisp_controller.connection import settings as connection_settings
 from openwisp_controller.connection.commands import ORGANIZATION_ENABLED_COMMANDS
 from openwisp_controller.connection.tests.utils import CreateConnectionsMixin
 from openwisp_webshell.admin import WebshellDeviceAdminMixin, register_device_admin
+from openwisp_webshell.migrations import (
+    assign_webshell_permission_to_groups,
+    remove_webshell_permission_from_groups,
+)
 from openwisp_webshell.permissions import has_webshell_permission
+
+Command = load_model("connection", "Command")
 
 
 class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
@@ -95,7 +106,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         )
         self.assertEqual(response.status_code, 404)
 
-    def test_staff_manager_without_command_permission_is_rejected(self):
+    def test_staff_manager_without_webshell_permission_is_rejected(self):
         manager = self._create_user(is_staff=True)
         self._create_org_user(user=manager, organization=self.org, is_admin=True)
         self.client.force_login(manager)
@@ -419,19 +430,46 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
 
     def test_operator_can_open_terminal_with_default_permissions(self):
         operator = self._create_operator(organizations=[self.org], username="operator")
-        self.assertEqual(operator.has_perm("connection.add_command"), True)
+        self.assertEqual(operator.has_perm("connection.open_webshell"), True)
         self.client.force_login(operator)
         response = self.client.get(
             reverse("admin:config_device_open_terminal", args=[self.device.pk])
         )
         self.assertEqual(response.status_code, 200)
 
-    def test_administrator_without_command_permission_cannot_open_terminal(self):
+    def test_manager_with_only_command_permission_cannot_open_terminal(self):
         manager = self._create_administrator(
-            organizations=[self.org], username="restricted-manager"
+            organizations=[self.org], username="command-only-manager"
         )
         group = manager.groups.get(name="Administrator")
-        # Remove the default grant to test users who cannot execute commands.
+        # The default groups cannot model a user who keeps the command
+        # permission but lacks the dedicated Web Shell permission, so the
+        # group grant is removed directly to create that case.
+        group.permissions.remove(
+            group.permissions.get(
+                content_type__app_label="connection",
+                content_type__model="command",
+                codename="open_webshell",
+            )
+        )
+        manager = type(manager).objects.get(pk=manager.pk)
+        self.assertEqual(manager.has_perm("connection.add_command"), True)
+        self.assertEqual(manager.has_perm("connection.open_webshell"), False)
+        self.assertEqual(has_webshell_permission(manager, self.device), False)
+        self.client.force_login(manager)
+        response = self.client.get(
+            reverse("admin:config_device_open_terminal", args=[self.device.pk])
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_webshell_permission_allows_terminal_regardless_of_command_policy(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="dedicated-manager"
+        )
+        group = manager.groups.get(name="Administrator")
+        # The default groups cannot model a user who has the dedicated
+        # permission but not the command permission, so the command
+        # grant is removed directly to create that case.
         group.permissions.remove(
             group.permissions.get(
                 content_type__app_label="connection",
@@ -439,60 +477,85 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
                 codename="add_command",
             )
         )
-        self.client.force_login(manager)
-        response = self.client.get(
-            reverse("admin:config_device_open_terminal", args=[self.device.pk])
-        )
-        self.assertEqual(response.status_code, 403)
-
-    def test_organization_without_custom_commands_cannot_open_terminal(self):
-        manager = self._create_administrator(
-            organizations=[self.org], username="custom-policy-manager"
-        )
-        self.assertEqual(has_webshell_permission(manager, self.device), True)
-        self.assertEqual(has_webshell_permission(self.user, self.device), True)
+        manager = type(manager).objects.get(pk=manager.pk)
+        self.assertEqual(manager.has_perm("connection.add_command"), False)
+        self.assertEqual(manager.has_perm("connection.open_webshell"), True)
 
         with self.subTest("only the predefined reboot command is allowed"):
             with patch.dict(
                 ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ("reboot",)}
             ):
-                self.assertEqual(has_webshell_permission(manager, self.device), False)
-                # Superuser status does not override the organization policy.
-                self.assertEqual(has_webshell_permission(self.user, self.device), False)
-                self.client.force_login(self.user)
-                response = self.client.post(
+                self.assertEqual(has_webshell_permission(manager, self.device), True)
+                self.assertEqual(has_webshell_permission(self.user, self.device), True)
+                self.client.force_login(manager)
+                response = self.client.get(
                     reverse("admin:config_device_open_terminal", args=[self.device.pk])
                 )
-                self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.status_code, 200)
 
         with self.subTest("no commands are allowed"):
             with patch.dict(ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ()}):
-                self.assertEqual(has_webshell_permission(manager, self.device), False)
-                self.assertEqual(has_webshell_permission(self.user, self.device), False)
-
-        with self.subTest("custom commands are allowed"):
-            with patch.dict(
-                ORGANIZATION_ENABLED_COMMANDS,
-                {str(self.org.pk): ("custom", "reboot")},
-            ):
                 self.assertEqual(has_webshell_permission(manager, self.device), True)
                 self.assertEqual(has_webshell_permission(self.user, self.device), True)
 
-        self.assertEqual(has_webshell_permission(manager, self.device), True)
-
-    def test_custom_command_policy_is_checked_per_organization(self):
-        reboot_only_org = self._create_org(name="Reboot only", slug="reboot-only")
-        reboot_only_device = self._create_device(
-            organization=reboot_only_org, mac_address="00:11:22:33:44:80"
+    def test_migration_helpers_assign_permission_idempotently_and_remove_it(self):
+        # A test database migration cannot be rerun or reversed in place,
+        # so the migration helpers are exercised directly here. The
+        # surrounding TestCase transaction rolls the removal back.
+        assign_webshell_permission_to_groups(apps, schema_editor=None)
+        assign_webshell_permission_to_groups(apps, schema_editor=None)
+        permission = Permission.objects.get(
+            content_type__app_label=Command._meta.app_label,
+            content_type__model=Command._meta.model_name,
+            codename="open_webshell",
         )
-        with patch.dict(
-            ORGANIZATION_ENABLED_COMMANDS,
-            {
-                str(self.org.pk): ("custom",),
-                str(reboot_only_org.pk): ("reboot",),
-            },
-        ):
-            self.assertEqual(has_webshell_permission(self.user, self.device), True)
-            self.assertEqual(
-                has_webshell_permission(self.user, reboot_only_device), False
-            )
+        self.assertEqual(permission.name, "Can open web shell")
+        self.assertEqual(
+            permission.content_type,
+            ContentType.objects.get(
+                app_label=Command._meta.app_label,
+                model=Command._meta.model_name,
+            ),
+        )
+        administrator_group = Group.objects.get(name="Administrator")
+        self.assertEqual(
+            administrator_group.permissions.filter(pk=permission.pk).count(),
+            1,
+            "Administrator group should have the Web Shell permission once",
+        )
+        operator_group = Group.objects.get(name="Operator")
+        self.assertEqual(
+            operator_group.permissions.filter(pk=permission.pk).count(),
+            1,
+            "Operator group should have the Web Shell permission once",
+        )
+        remove_webshell_permission_from_groups(apps, schema_editor=None)
+        self.assertEqual(
+            Permission.objects.filter(
+                content_type__app_label=Command._meta.app_label,
+                content_type__model=Command._meta.model_name,
+                codename="open_webshell",
+            ).exists(),
+            False,
+        )
+        remove_webshell_permission_from_groups(apps, schema_editor=None)
+
+    def test_migration_graph_orders_permission_after_command_and_default_groups(self):
+        loader = MigrationLoader(connection)
+        migration_key = ("webshell", "0001_open_webshell_permission")
+        self.assertEqual(migration_key in loader.graph.nodes, True)
+        dependencies = loader.graph.nodes[migration_key].dependencies
+        self.assertEqual(
+            (Command._meta.app_label, "0007_command") in dependencies,
+            True,
+            "The permission migration must run after the Command model exists.",
+        )
+        self.assertEqual(
+            ("openwisp_users", "0004_default_groups") in dependencies,
+            True,
+            "The permission migration must run after the default groups exist.",
+        )
+        self.assertEqual(
+            [node for node in loader.graph.leaf_nodes() if node[0] == "webshell"],
+            [migration_key],
+        )
