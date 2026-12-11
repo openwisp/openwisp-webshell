@@ -16,7 +16,6 @@ import asyncssh
 from channels.db import database_sync_to_async
 from channels.exceptions import StopConsumer
 from channels.generic.websocket import AsyncWebsocketConsumer
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError
@@ -24,6 +23,7 @@ from swapper import load_model
 
 from openwisp_controller.connection.exceptions import NoWorkingDeviceConnectionError
 
+from .. import settings as app_settings
 from ..permissions import has_webshell_permission
 from ..receivers import AUTHORIZATION_GROUP, device_group, user_group
 
@@ -47,6 +47,8 @@ class AuthorizationUnavailable(Exception):
 
 @database_sync_to_async
 def authorize(user, device_id):
+    if not user.is_authenticated:
+        return False
     try:
         # A long-lived scope retains Django's user fields and permission caches.
         user = User.objects.get(pk=user.pk)
@@ -59,6 +61,15 @@ def authorize(user, device_id):
 @database_sync_to_async
 def get_connection_parameters(user, device_id):
     """Get SSH parameters from a working connection selected by Controller."""
+    if not user.is_authenticated:
+        raise PermissionDenied
+    # The socket scope can retain an active user after the account is disabled.
+    try:
+        user = User.objects.get(pk=user.pk)
+    except User.DoesNotExist as error:
+        raise PermissionDenied from error
+    if not user.is_active:
+        raise PermissionDenied
     device = Device.objects.select_related("organization").get(pk=device_id)
     if not has_webshell_permission(user, device):
         raise PermissionDenied
@@ -84,7 +95,7 @@ async def connect_to_device(user, device_id):
         "agent_path": None,
         "client_keys": None,
         "config": None,
-        "known_hosts": getattr(settings, "OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE", None),
+        "known_hosts": app_settings.KNOWN_HOSTS_FILE,
         "connect_timeout": params.get("timeout", 10),
         "login_timeout": params.get("timeout", 10),
         "keepalive_interval": 30,

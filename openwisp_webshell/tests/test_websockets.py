@@ -25,6 +25,7 @@ from openwisp_controller.connection import settings as connection_settings
 from openwisp_controller.connection.exceptions import NoWorkingDeviceConnectionError
 from openwisp_controller.connection.models import Credentials, DeviceConnection
 from openwisp_controller.connection.tests.utils import CreateConnectionsMixin
+from openwisp_webshell import settings as app_settings
 from openwisp_webshell.channels import consumers
 from openwisp_webshell.channels.consumers import TerminalConsumer, authorize
 from openwisp_webshell.channels.routing import get_routes
@@ -126,7 +127,7 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
             finally:
                 await communicator.disconnect()
 
-    @override_settings(OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE=None)
+    @patch.object(app_settings, "KNOWN_HOSTS_FILE", None)
     def test_real_controller_probe_and_pty_exit_preserves_final_output(self):
         self.client.force_login(self.user)
         cookie = self.client.cookies[settings.SESSION_COOKIE_NAME]
@@ -255,7 +256,7 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
     def test_superuser_can_open_socket(self):
         self.assertEqual(async_to_sync(authorize)(self.user, self.device.pk), True)
 
-    def test_staff_manager_without_change_permission_cannot_open_socket(self):
+    def test_staff_manager_without_command_permission_cannot_open_socket(self):
         manager = self._create_user(is_staff=True)
         self._create_org_user(user=manager, organization=self.org, is_admin=True)
         self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), False)
@@ -445,10 +446,10 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
         manager = self._create_administrator(
             organizations=[self.org], username="manager"
         )
-        self.assertEqual(manager.has_perm("config.change_device"), True)
+        self.assertEqual(manager.has_perm("connection.add_command"), True)
         group = manager.groups.get(name="Administrator")
         permission = group.permissions.get(
-            content_type__app_label="config", codename="change_device"
+            content_type__app_label="connection", codename="add_command"
         )
 
         def revoke_permission():
@@ -491,6 +492,51 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
         type(self.org).objects.filter(pk=self.org.pk).update(is_active=False)
         self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), False)
         self.assertEqual(async_to_sync(authorize)(self.user, self.device.pk), False)
+
+    def test_revoking_command_permission_closes_terminal(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        self.assertEqual(manager.has_perm("connection.add_command"), True)
+        group = manager.groups.get(name="Administrator")
+        permission = group.permissions.get(
+            content_type__app_label="connection",
+            content_type__model="command",
+            codename="add_command",
+        )
+
+        def revoke_permission():
+            group.permissions.remove(permission)
+
+        self._assert_terminal_revoked(manager, revoke_permission)
+
+    def test_non_staff_operator_can_open_socket(self):
+        operator = self._create_operator(organizations=[self.org], username="operator")
+        operator.is_staff = False
+        operator.save(update_fields=["is_staff"])
+        group = operator.groups.get(name="Operator")
+        permission = group.permissions.get(
+            content_type__app_label="connection", codename="add_command"
+        )
+
+        def revoke_permission():
+            group.permissions.remove(permission)
+
+        self._assert_terminal_revoked(operator, revoke_permission)
+
+    def test_setup_rejects_user_disabled_after_socket_authorization(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        type(manager).objects.filter(pk=manager.pk).update(is_active=False)
+        with patch.object(
+            consumers.DeviceConnection, "get_working_connection"
+        ) as probe:
+            with self.assertRaises(PermissionDenied):
+                async_to_sync(consumers.get_connection_parameters)(
+                    manager, self.device.pk
+                )
+            probe.assert_not_called()
 
 
 class TestTerminalProtocol(SimpleTestCase):

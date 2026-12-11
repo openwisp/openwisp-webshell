@@ -94,7 +94,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         )
         self.assertEqual(response.status_code, 404)
 
-    def test_staff_manager_without_change_permission_is_rejected(self):
+    def test_staff_manager_without_command_permission_is_rejected(self):
         manager = self._create_user(is_staff=True)
         self._create_org_user(user=manager, organization=self.org, is_admin=True)
         self.client.force_login(manager)
@@ -415,3 +415,31 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
             response.content.index(b"admin/js/jquery.init.js"),
             response.content.index(b"webshell/js/terminal.js"),
         )
+
+    def test_operator_can_open_terminal_with_default_permissions(self):
+        operator = self._create_operator(organizations=[self.org], username="operator")
+        self.assertEqual(operator.has_perm("connection.add_command"), True)
+        self.client.force_login(operator)
+        response = self.client.get(
+            reverse("admin:config_device_open_terminal", args=[self.device.pk])
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_administrator_without_command_permission_cannot_open_terminal(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="restricted-manager"
+        )
+        group = manager.groups.get(name="Administrator")
+        # Remove the default grant to test users who cannot execute commands.
+        group.permissions.remove(
+            group.permissions.get(
+                content_type__app_label="connection",
+                content_type__model="command",
+                codename="add_command",
+            )
+        )
+        self.client.force_login(manager)
+        response = self.client.get(
+            reverse("admin:config_device_open_terminal", args=[self.device.pk])
+        )
+        self.assertEqual(response.status_code, 403)

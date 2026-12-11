@@ -1,11 +1,14 @@
 """Share Web Shell access checks between the admin and SSH consumer."""
 
+from swapper import load_model
+
+Command = load_model("connection", "Command")
+
 
 def has_webshell_permission(user, device):
-    """Require the same organization scope as changing an active device."""
-    if not user.is_authenticated or not user.is_active or not user.is_staff:
+    if not user.is_active:
         return False
-    if not user.has_perm("config.change_device"):
+    if not user.has_perm(f"{Command._meta.app_label}.add_command"):
         return False
     if device.is_deactivated() or not device.organization.is_active:
         return False

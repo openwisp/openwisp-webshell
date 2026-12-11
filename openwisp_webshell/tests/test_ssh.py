@@ -3,6 +3,7 @@
 import asyncio
 import threading
 from contextlib import contextmanager
+from importlib import reload
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
@@ -10,6 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import asyncssh
 from django.test import SimpleTestCase, override_settings
 
+from openwisp_webshell import settings as app_settings
 from openwisp_webshell.channels.consumers import (
     connect_to_device,
     get_connection_parameters,
@@ -18,7 +20,7 @@ from openwisp_webshell.channels.consumers import (
 
 class TestSSHAdapter(SimpleTestCase):
     def setUp(self):
-        self.user = Mock(is_superuser=True)
+        self.user = Mock(is_authenticated=True, is_active=True, is_superuser=True)
         self.device = Mock()
         self.device.is_deactivated.return_value = False
 
@@ -26,8 +28,12 @@ class TestSSHAdapter(SimpleTestCase):
     def _patch_probe(self, **probe):
         with (
             patch(
-                "openwisp_webshell.channels.consumers.Device.objects.get",
-                return_value=self.device,
+                "openwisp_webshell.channels.consumers.User.objects.get",
+                return_value=self.user,
+            ),
+            patch(
+                "openwisp_webshell.channels.consumers.Device.objects.select_related",
+                return_value=Mock(get=Mock(return_value=self.device)),
             ),
             patch(
                 "openwisp_webshell.channels.consumers.DeviceConnection.get_working_connection",
@@ -61,7 +67,7 @@ class TestSSHAdapter(SimpleTestCase):
                 await get_connection_parameters(self.user, "device-id")
         selected.disconnect.assert_called_once_with()
 
-    @override_settings(OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE="/tmp/opencode/hosts.txt")
+    @patch.object(app_settings, "KNOWN_HOSTS_FILE", "/tmp/opencode/hosts.txt")
     async def test_password_disables_agent_and_default_keys(self):
         with (
             patch(
@@ -137,8 +143,7 @@ class TestSSHAdapter(SimpleTestCase):
             server_host_keys=[host_key],
         )
         try:
-            # Trust only this fixture, so a developer's configured
-            # OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE cannot reject it first.
+            # Trust only this fixture, regardless of the configured known hosts.
             with TemporaryDirectory() as directory:
                 known_hosts = Path(directory) / "known_hosts"
                 public_key = host_key.export_public_key("openssh").decode().strip()
@@ -146,9 +151,7 @@ class TestSSHAdapter(SimpleTestCase):
                     f"[127.0.0.1]:{server.get_port()} {public_key}\n"
                 )
                 with (
-                    override_settings(
-                        OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE=str(known_hosts)
-                    ),
+                    patch.object(app_settings, "KNOWN_HOSTS_FILE", str(known_hosts)),
                     patch(
                         "openwisp_webshell.channels.consumers.get_connection_parameters",
                         AsyncMock(
@@ -259,3 +262,17 @@ class TestSSHAdapter(SimpleTestCase):
                         raise result
             self.assertEqual(second_started.is_set(), True)
             self.assertEqual(selected.disconnect.call_count, 2)
+
+    def test_known_hosts_setting_is_loaded_from_django_settings(self):
+        try:
+            with patch("django.conf.settings", object()):
+                reload(app_settings)
+                self.assertEqual(app_settings.KNOWN_HOSTS_FILE, None)
+            with override_settings(OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE="/path/hosts"):
+                reload(app_settings)
+                self.assertEqual(app_settings.KNOWN_HOSTS_FILE, "/path/hosts")
+            with override_settings(OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE=None):
+                reload(app_settings)
+                self.assertEqual(app_settings.KNOWN_HOSTS_FILE, None)
+        finally:
+            reload(app_settings)
