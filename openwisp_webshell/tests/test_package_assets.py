@@ -16,130 +16,6 @@ from zipfile import ZipFile
 
 
 class PackageAssetsTest(unittest.TestCase):
-    def test_rejects_wheel_with_stale_terminal_library(self):
-        check = (
-            Path(__file__).resolve().parents[2]
-            / "tests/package/check_package_assets.py"
-        )
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            vendor = root / "openwisp_webshell/static/webshell/vendor"
-            vendor.mkdir(parents=True)
-            dist = root / "dist"
-            dist.mkdir()
-            with (
-                tarfile.open(dist / "package.tar.gz", "w:gz") as source,
-                ZipFile(dist / "package.whl", "w") as wheel,
-            ):
-                # Destinations come from package.json, the same source the
-                # checker and asset preparation use.
-                assets = json.loads(Path("package.json").read_text())["staticAssets"]
-                for name in assets:
-                    content = f"current {name}".encode()
-                    destination = vendor / name
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    destination.write_bytes(content)
-                    relative = f"openwisp_webshell/static/webshell/vendor/{name}"
-                    info = tarfile.TarInfo(f"package-1.0/{relative}")
-                    info.size = len(content)
-                    source.addfile(info, io.BytesIO(content))
-                    wheel.writestr(
-                        relative, b"stale" if name == "xterm/lib/xterm.js" else content
-                    )
-            shutil.copyfile(Path("package.json"), root / "package.json")
-            previous = Path.cwd()
-            try:
-                os.chdir(root)
-                with self.assertRaisesRegex(SystemExit, "xterm.js"):
-                    runpy.run_path(str(check))
-            finally:
-                os.chdir(previous)
-
-    def test_checker_rejects_obsolete_vendor_files(self):
-        check = (
-            Path(__file__).resolve().parents[2]
-            / "tests/package/check_package_assets.py"
-        )
-        obsolete = "openwisp_webshell/static/webshell/vendor/xterm/obsolete.js"
-
-        def run_checker(obsolete_in):
-            with tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                vendor = root / "openwisp_webshell/static/webshell/vendor"
-                vendor.mkdir(parents=True)
-                dist = root / "dist"
-                dist.mkdir()
-                with (
-                    tarfile.open(dist / "package.tar.gz", "w:gz") as source,
-                    ZipFile(dist / "package.whl", "w") as wheel,
-                ):
-                    assets = json.loads(Path("package.json").read_text())[
-                        "staticAssets"
-                    ]
-                    for name in assets:
-                        content = f"current {name}".encode()
-                        destination = vendor / name
-                        destination.parent.mkdir(parents=True, exist_ok=True)
-                        destination.write_bytes(content)
-                        relative = f"openwisp_webshell/static/webshell/vendor/{name}"
-                        info = tarfile.TarInfo(f"package-1.0/{relative}")
-                        info.size = len(content)
-                        source.addfile(info, io.BytesIO(content))
-                        wheel.writestr(relative, content)
-                    stale_content = b"obsolete"
-                    if obsolete_in == "source":
-                        info = tarfile.TarInfo(f"package-1.0/{obsolete}")
-                        info.size = len(stale_content)
-                        source.addfile(info, io.BytesIO(stale_content))
-                    else:
-                        wheel.writestr(obsolete, stale_content)
-                shutil.copyfile(Path("package.json"), root / "package.json")
-                previous = Path.cwd()
-                try:
-                    os.chdir(root)
-                    with self.assertRaisesRegex(SystemExit, "vendor files differ"):
-                        runpy.run_path(str(check))
-                finally:
-                    os.chdir(previous)
-
-        with self.subTest("obsolete vendor file in source distribution"):
-            run_checker("source")
-        with self.subTest("obsolete vendor file in wheel"):
-            run_checker("wheel")
-
-    def test_checker_rejects_missing_or_duplicate_distributions(self):
-        check = (
-            Path(__file__).resolve().parents[2]
-            / "tests/package/check_package_assets.py"
-        )
-
-        def run_checker(distribution_names):
-            # Placeholder files are enough: the count check runs before
-            # either archive is opened.
-            with tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                dist = root / "dist"
-                dist.mkdir()
-                for name in distribution_names:
-                    (dist / name).touch()
-                shutil.copyfile(Path("package.json"), root / "package.json")
-                previous = Path.cwd()
-                try:
-                    os.chdir(root)
-                    with self.assertRaisesRegex(SystemExit, "exactly one"):
-                        runpy.run_path(str(check))
-                finally:
-                    os.chdir(previous)
-
-        with self.subTest("no source distribution"):
-            run_checker(["package.whl"])
-        with self.subTest("two source distributions"):
-            run_checker(["one.tar.gz", "two.tar.gz", "package.whl"])
-        with self.subTest("no wheel"):
-            run_checker(["package.tar.gz"])
-        with self.subTest("two wheels"):
-            run_checker(["package.tar.gz", "one.whl", "two.whl"])
-
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -160,6 +36,102 @@ class PackageAssetsTest(unittest.TestCase):
             destination = self.root / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(name, destination)
+
+    def _prepare_fixture_assets(self, assets, *, overrides=None):
+        overrides = overrides or {}
+        for source in assets.values():
+            installed = self.root / "node_modules" / source
+            installed.parent.mkdir(parents=True, exist_ok=True)
+            installed.write_text(
+                overrides.get(source, f"installed dependency: {source}")
+            )
+        result = subprocess.run(
+            ["node", "scripts/prepare-assets.cjs"],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @staticmethod
+    def _build_checker_archives(root, *, source_overrides=None, wheel_overrides=None):
+        vendor = Path("openwisp_webshell/static/webshell/vendor")
+        assets = json.loads((root / "package.json").read_text())["staticAssets"]
+        current = {name: f"current {name}".encode() for name in assets}
+        for name, content in current.items():
+            destination = root / vendor / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(content)
+
+        dist = root / "dist"
+        dist.mkdir()
+        with tarfile.open(dist / "package.tar.gz", "w:gz") as source:
+            for name, content in (current | (source_overrides or {})).items():
+                info = tarfile.TarInfo(f"package-1.0/{vendor / name}")
+                info.size = len(content)
+                source.addfile(info, io.BytesIO(content))
+        with ZipFile(dist / "package.whl", "w") as wheel:
+            for name, content in (current | (wheel_overrides or {})).items():
+                wheel.writestr(str(vendor / name), content)
+
+    @staticmethod
+    def _run_checker(root):
+        check = (
+            Path(__file__).resolve().parents[2]
+            / "tests/package/check_package_assets.py"
+        )
+        previous = Path.cwd()
+        try:
+            os.chdir(root)
+            runpy.run_path(str(check))
+        finally:
+            os.chdir(previous)
+
+    def test_rejects_wheel_with_stale_terminal_library(self):
+        self._build_checker_archives(
+            self.root, wheel_overrides={"xterm/lib/xterm.js": b"stale"}
+        )
+        with self.assertRaisesRegex(SystemExit, "xterm.js"):
+            self._run_checker(self.root)
+
+    def test_checker_rejects_obsolete_vendor_files(self):
+        obsolete = {"xterm/obsolete.js": b"obsolete"}
+
+        def assert_rejected(**overrides):
+            with tempfile.TemporaryDirectory(dir=self.root) as directory:
+                root = Path(directory)
+                shutil.copyfile(self.root / "package.json", root / "package.json")
+                self._build_checker_archives(root, **overrides)
+                with self.assertRaisesRegex(SystemExit, "vendor files differ"):
+                    self._run_checker(root)
+
+        with self.subTest("obsolete vendor file in source distribution"):
+            assert_rejected(source_overrides=obsolete)
+        with self.subTest("obsolete vendor file in wheel"):
+            assert_rejected(wheel_overrides=obsolete)
+
+    def test_checker_rejects_missing_or_duplicate_distributions(self):
+        def run_checker(distribution_names):
+            # Placeholder files are enough: the count check runs before
+            # either archive is opened.
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                dist = root / "dist"
+                dist.mkdir()
+                for name in distribution_names:
+                    (dist / name).touch()
+                shutil.copyfile(self.root / "package.json", root / "package.json")
+                with self.assertRaisesRegex(SystemExit, "exactly one"):
+                    self._run_checker(root)
+
+        with self.subTest("no source distribution"):
+            run_checker(["package.whl"])
+        with self.subTest("two source distributions"):
+            run_checker(["one.tar.gz", "two.tar.gz", "package.whl"])
+        with self.subTest("no wheel"):
+            run_checker(["package.tar.gz"])
+        with self.subTest("two wheels"):
+            run_checker(["package.tar.gz", "one.whl", "two.whl"])
 
     def test_clean_checkout_refuses_distributions_without_assets(self):
         with self.subTest("source distribution reports missing dependencies"):
@@ -193,23 +165,11 @@ class PackageAssetsTest(unittest.TestCase):
             ),
         )
         # Distinct fixture bytes prove preparation and both builds use Yarn's files.
-        installed = self.root / "node_modules"
         assets = json.loads((self.root / "package.json").read_text())["staticAssets"]
         terminal_script = "// xterm fixture\n//# sourceMappingURL=xterm.js.map\n"
-        for name in assets.values():
-            destination = installed / name
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            if name == "@xterm/xterm/lib/xterm.js":
-                destination.write_text(terminal_script)
-            else:
-                destination.write_text(f"installed dependency: {name}")
-        preparation = subprocess.run(
-            ["node", "scripts/prepare-assets.cjs"],
-            cwd=self.root,
-            capture_output=True,
-            text=True,
+        self._prepare_fixture_assets(
+            assets, overrides={"@xterm/xterm/lib/xterm.js": terminal_script}
         )
-        self.assertEqual(preparation.returncode, 0, preparation.stderr)
         # Earlier builds may have cached the development files in SOURCES.txt.
         previous_sources = self.root / "openwisp_webshell.egg-info/SOURCES.txt"
         previous_sources.parent.mkdir()
@@ -399,17 +359,7 @@ class PackageAssetsTest(unittest.TestCase):
 
     def test_asset_preparation_copies_each_library_and_license(self):
         assets = json.loads((self.root / "package.json").read_text())["staticAssets"]
-        for destination, source in assets.items():
-            installed = self.root / "node_modules" / source
-            installed.parent.mkdir(parents=True, exist_ok=True)
-            installed.write_text(f"installed dependency: {source}")
-        result = subprocess.run(
-            ["node", "scripts/prepare-assets.cjs"],
-            cwd=self.root,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self._prepare_fixture_assets(assets)
         for destination, source in assets.items():
             prepared = self.package / "static/webshell/vendor" / destination
             self.assertEqual(

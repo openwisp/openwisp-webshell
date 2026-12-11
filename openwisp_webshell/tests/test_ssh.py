@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
@@ -21,6 +22,20 @@ class TestSSHAdapter(SimpleTestCase):
         self.device = Mock()
         self.device.is_deactivated.return_value = False
 
+    @contextmanager
+    def _patch_probe(self, **probe):
+        with (
+            patch(
+                "openwisp_webshell.channels.consumers.Device.objects.get",
+                return_value=self.device,
+            ),
+            patch(
+                "openwisp_webshell.channels.consumers.DeviceConnection.get_working_connection",
+                **probe,
+            ) as get_working,
+        ):
+            yield get_working
+
     async def test_controller_selected_destination_and_probe_cleanup(self):
         selected = Mock()
         selected.get_params.return_value = {"username": "root", "password": "secret"}
@@ -31,35 +46,17 @@ class TestSSHAdapter(SimpleTestCase):
             0,
             0,
         )
-        with (
-            patch(
-                "openwisp_webshell.channels.consumers.Device.objects.get",
-                return_value=self.device,
-            ) as get_device,
-            patch(
-                "openwisp_webshell.channels.consumers.DeviceConnection.get_working_connection",
-                return_value=selected,
-            ) as get_working,
-        ):
+        with self._patch_probe(return_value=selected) as get_working:
             host, port, params = await get_connection_parameters(self.user, "device-id")
         self.assertEqual((host, port), ("2001:db8::1", 2222))
         self.assertEqual(params["password"], "secret")
-        get_working.assert_called_once_with(get_device.return_value)
+        get_working.assert_called_once_with(self.device)
         selected.disconnect.assert_called_once_with()
 
     async def test_probe_closes_if_destination_extraction_fails(self):
         selected = Mock()
         selected.connector_instance.shell.get_transport.side_effect = OSError()
-        with (
-            patch(
-                "openwisp_webshell.channels.consumers.Device.objects.get",
-                return_value=self.device,
-            ),
-            patch(
-                "openwisp_webshell.channels.consumers.DeviceConnection.get_working_connection",
-                return_value=selected,
-            ),
-        ):
+        with self._patch_probe(return_value=selected):
             with self.assertRaises(OSError):
                 await get_connection_parameters(self.user, "device-id")
         selected.disconnect.assert_called_once_with()
@@ -203,16 +200,7 @@ class TestSSHAdapter(SimpleTestCase):
                 raise TimeoutError("Test did not release the synthetic probe")
             return selected
 
-        with (
-            patch(
-                "openwisp_webshell.channels.consumers.Device.objects.get",
-                return_value=self.device,
-            ),
-            patch(
-                "openwisp_webshell.channels.consumers.DeviceConnection.get_working_connection",
-                side_effect=delayed_probe,
-            ),
-        ):
+        with self._patch_probe(side_effect=delayed_probe):
             task = asyncio.create_task(
                 get_connection_parameters(self.user, "synthetic-device")
             )
@@ -246,16 +234,7 @@ class TestSSHAdapter(SimpleTestCase):
                 second_started.set()
             return selected
 
-        with (
-            patch(
-                "openwisp_webshell.channels.consumers.Device.objects.get",
-                return_value=self.device,
-            ),
-            patch(
-                "openwisp_webshell.channels.consumers.DeviceConnection.get_working_connection",
-                side_effect=delayed_probe,
-            ),
-        ):
+        with self._patch_probe(side_effect=delayed_probe):
             first = asyncio.create_task(
                 get_connection_parameters(self.user, "first-device")
             )

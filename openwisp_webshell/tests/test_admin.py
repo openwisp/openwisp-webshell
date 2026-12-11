@@ -24,6 +24,24 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         ]
         self.user = self._create_admin(username="native-admin")
 
+    def _add_connection_with_ip(self, **fields):
+        self.device.last_ip = "192.0.2.1"
+        self.device.save()
+        self._create_device_connection(
+            device=self.device, update_strategy=self.update_strategy, **fields
+        )
+
+    def _assert_shell_buttons_unavailable(self):
+        with self.subTest(page="device list"):
+            response = self.client.get(reverse("admin:config_device_changelist"))
+            self.assertNotContains(response, "webshell-changelist-button")
+
+        with self.subTest(page="device change"):
+            response = self.client.get(
+                reverse("admin:config_device_change", args=[self.device.pk])
+            )
+            self.assertContains(response, 'class="button" disabled')
+
     def test_admin_endpoint_renders_terminal_without_credentials(self):
         # Enforce CSRF checks so this test would fail if the launch view
         # became CSRF-exempt.
@@ -155,11 +173,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         self.assertContains(response, 'id="act_deact_device_form"')
 
     def test_device_changelist_does_not_probe_ssh_to_render_button(self):
-        self.device.last_ip = "192.0.2.1"
-        self.device.save()
-        self._create_device_connection(
-            device=self.device, update_strategy=self.update_strategy
-        )
+        self._add_connection_with_ip()
         self.client.force_login(self.user)
         with patch(
             "openwisp_webshell.channels.consumers.DeviceConnection.get_working_connection"
@@ -169,11 +183,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         self.assertContains(response, "webshell-changelist-button")
 
     def test_device_changelist_hides_webshell_for_deactivated_device(self):
-        self.device.last_ip = "192.0.2.1"
-        self.device.save()
-        self._create_device_connection(
-            device=self.device, update_strategy=self.update_strategy
-        )
+        self._add_connection_with_ip()
         self.device.deactivate()
         self.client.force_login(self.user)
         response = self.client.get(reverse("admin:config_device_changelist"))
@@ -194,11 +204,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         )
 
     def test_device_changelist_hides_webshell_when_access_is_denied(self):
-        self.device.last_ip = "192.0.2.1"
-        self.device.save()
-        self._create_device_connection(
-            device=self.device, update_strategy=self.update_strategy
-        )
+        self._add_connection_with_ip()
         self.client.force_login(self.user)
         with patch(
             "openwisp_webshell.admin.has_webshell_permission",
@@ -281,18 +287,9 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         self.assertContains(response, "Open Web Shell")
 
     def test_device_with_disabled_connection_hides_shell_buttons(self):
-        self.device.last_ip = "192.0.2.1"
-        self.device.save()
-        self._create_device_connection(
-            device=self.device, enabled=False, update_strategy=self.update_strategy
-        )
+        self._add_connection_with_ip(enabled=False)
         self.client.force_login(self.user)
-        response = self.client.get(reverse("admin:config_device_changelist"))
-        self.assertNotContains(response, "webshell-changelist-button")
-        response = self.client.get(
-            reverse("admin:config_device_change", args=[self.device.pk])
-        )
-        self.assertContains(response, 'class="button" disabled')
+        self._assert_shell_buttons_unavailable()
 
     def test_device_changelist_connection_checks_do_not_add_per_device_queries(self):
         self.device.last_ip = "192.0.2.1"
@@ -329,25 +326,14 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         self.assertContains(more_response, "webshell-changelist-button", count=2)
 
     def test_device_with_only_snmp_connection_hides_shell_buttons(self):
-        self.device.last_ip = "192.0.2.1"
-        self.device.save()
         credentials = self._create_credentials(
             organization=self.org,
             connector=connection_settings.CONNECTORS[1][0],
             params={"community": "public", "agent": "test-agent", "port": 161},
         )
-        self._create_device_connection(
-            device=self.device,
-            credentials=credentials,
-            update_strategy=self.update_strategy,
-        )
+        self._add_connection_with_ip(credentials=credentials)
         self.client.force_login(self.user)
-        response = self.client.get(reverse("admin:config_device_changelist"))
-        self.assertNotContains(response, "webshell-changelist-button")
-        response = self.client.get(
-            reverse("admin:config_device_change", args=[self.device.pk])
-        )
-        self.assertContains(response, 'class="button" disabled')
+        self._assert_shell_buttons_unavailable()
 
     def test_device_change_page_hides_shell_action_when_access_is_denied(self):
         self._create_device_connection(

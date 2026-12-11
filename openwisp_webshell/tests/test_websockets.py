@@ -30,6 +30,25 @@ from openwisp_webshell.channels.consumers import TerminalConsumer, authorize
 from openwisp_webshell.channels.routing import get_routes
 
 
+def _mock_connection(process, *, wait_closed=None):
+    return Mock(
+        create_process=AsyncMock(return_value=process),
+        wait_closed=AsyncMock(side_effect=wait_closed),
+    )
+
+
+def _mock_ssh_session(*, read_output):
+    process = Mock()
+    process.stdout.read = AsyncMock(side_effect=read_output)
+    return _mock_connection(process), process
+
+
+def _terminal_communicator(*, user, device_id):
+    communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
+    communicator.scope.update(user=user, url_route={"kwargs": {"device_id": device_id}})
+    return communicator
+
+
 class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
     # Default permission groups come from migrations and are needed after flush.
     serialized_rollback = True
@@ -225,10 +244,7 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
                 await communicator.disconnect()
 
     async def test_missing_device_socket_is_rejected_without_connecting_to_ssh(self):
-        communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
-        communicator.scope.update(
-            user=self.user, url_route={"kwargs": {"device_id": uuid4()}}
-        )
+        communicator = _terminal_communicator(user=self.user, device_id=uuid4())
         with patch("openwisp_webshell.channels.consumers.connect_to_device") as connect:
             try:
                 self.assertEqual(await communicator.connect(), (False, 4403))
@@ -263,9 +279,8 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
             return allowed
 
         async def check_socket():
-            communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
-            communicator.scope.update(
-                user=manager, url_route={"kwargs": {"device_id": self.device.pk}}
+            communicator = _terminal_communicator(
+                user=manager, device_id=self.device.pk
             )
             with (
                 patch.object(consumers, "authorize", transfer_after_authorization),
@@ -347,15 +362,8 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
                 finally:
                     read_stopped.set()
 
-            process = Mock()
-            process.stdout.read = AsyncMock(side_effect=read_output)
-            connection = Mock()
-            connection.create_process = AsyncMock(return_value=process)
-            connection.wait_closed = AsyncMock()
-            communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
-            communicator.scope.update(
-                user=user, url_route={"kwargs": {"device_id": self.device.pk}}
-            )
+            connection, process = _mock_ssh_session(read_output=read_output)
+            communicator = _terminal_communicator(user=user, device_id=self.device.pk)
             with (
                 patch.object(consumers, "connect_to_device", return_value=connection),
                 patch.object(
@@ -478,9 +486,8 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
 
 class TestTerminalProtocol(SimpleTestCase):
     async def _connect(self):
-        communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
-        communicator.scope.update(
-            user=Mock(pk=123), url_route={"kwargs": {"device_id": "test-device"}}
+        communicator = _terminal_communicator(
+            user=Mock(pk=123), device_id="test-device"
         )
         connected, _ = await communicator.connect()
         self.assertEqual(connected, True)
@@ -491,10 +498,8 @@ class TestTerminalProtocol(SimpleTestCase):
             patch.object(consumers, "authorize", AsyncMock(return_value=False)),
             patch.object(consumers, "connect_to_device") as connect,
         ):
-            communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
-            communicator.scope.update(
-                user=AnonymousUser(),
-                url_route={"kwargs": {"device_id": "test-device"}},
+            communicator = _terminal_communicator(
+                user=AnonymousUser(), device_id="test-device"
             )
             try:
                 connected, code = await communicator.connect()
@@ -534,10 +539,7 @@ class TestTerminalProtocol(SimpleTestCase):
             patch.object(consumers, "authorize", stalled_authorization),
             patch.object(consumers, "connect_to_device") as connect,
         ):
-            communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
-            communicator.scope.update(
-                user=Mock(), url_route={"kwargs": {"device_id": "test-device"}}
-            )
+            communicator = _terminal_communicator(user=Mock(), device_id="test-device")
             await communicator.send_input({"type": "websocket.connect"})
             await asyncio.wait_for(authorizing.wait(), 1)
             try:
@@ -555,9 +557,7 @@ class TestTerminalProtocol(SimpleTestCase):
     async def test_slow_client_must_acknowledge_before_more_output(self):
         process = Mock()
         process.stdout.read = AsyncMock(return_value=b"x" * 16384)
-        connection = Mock()
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock()
+        connection = _mock_connection(process)
         with (
             patch.object(consumers, "authorize", AsyncMock(return_value=True)),
             patch(
@@ -588,9 +588,7 @@ class TestTerminalProtocol(SimpleTestCase):
         process.stdin.drain = AsyncMock()
         resized = asyncio.Event()
         process.change_terminal_size.side_effect = lambda cols, rows: resized.set()
-        connection = Mock()
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock()
+        connection = _mock_connection(process)
 
         with (
             patch.object(consumers, "authorize", AsyncMock(return_value=True)),
@@ -660,12 +658,8 @@ class TestTerminalProtocol(SimpleTestCase):
         async def stalled_output(size):
             await asyncio.Future()
 
-        process = Mock()
-        process.stdout.read = AsyncMock(side_effect=stalled_output)
+        connection, process = _mock_ssh_session(read_output=stalled_output)
         process.stdin.write.side_effect = asyncssh.ConnectionLost("synthetic failure")
-        connection = Mock()
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", AsyncMock(return_value=True)),
             patch(
@@ -707,12 +701,8 @@ class TestTerminalProtocol(SimpleTestCase):
             finally:
                 write_stopped.set()
 
-        process = Mock()
-        process.stdout.read = AsyncMock(side_effect=stalled_output)
+        connection, process = _mock_ssh_session(read_output=stalled_output)
         process.stdin.drain = stalled_input
-        connection = Mock()
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock()
         with (
             override_settings(
                 CHANNEL_LAYERS={
@@ -751,11 +741,7 @@ class TestTerminalProtocol(SimpleTestCase):
         async def read_output(size):
             return await output.get()
 
-        process = Mock()
-        process.stdout.read = AsyncMock(side_effect=read_output)
-        connection = Mock()
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock()
+        connection, process = _mock_ssh_session(read_output=read_output)
         with (
             patch.object(consumers, "authorize", return_value=True),
             patch.object(consumers, "connect_to_device", return_value=connection),
@@ -802,11 +788,9 @@ class TestTerminalProtocol(SimpleTestCase):
         async def wait_closed():
             await asyncio.Future()
 
-        connection = Mock()
         process = Mock()
         process.stdout.read = AsyncMock(return_value=b"")
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock(side_effect=wait_closed)
+        connection = _mock_connection(process, wait_closed=wait_closed)
         with (
             patch.object(consumers, "authorize", return_value=True),
             patch.object(consumers, "connect_to_device", return_value=connection),
@@ -824,9 +808,7 @@ class TestTerminalProtocol(SimpleTestCase):
     async def test_unacknowledged_output_ends_stalled_session(self):
         process = Mock()
         process.stdout.read = AsyncMock(return_value=b"x" * 16384)
-        connection = Mock()
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock()
+        connection = _mock_connection(process)
         with (
             patch.object(consumers, "authorize", return_value=True),
             patch.object(consumers, "connect_to_device", return_value=connection),
@@ -856,12 +838,8 @@ class TestTerminalProtocol(SimpleTestCase):
         async def read(size):
             await asyncio.Future()
 
-        process = Mock()
+        connection, process = _mock_ssh_session(read_output=read)
         process.stdin.drain = AsyncMock(side_effect=drain)
-        process.stdout.read = AsyncMock(side_effect=read)
-        connection = Mock()
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", return_value=True),
             patch.object(consumers, "connect_to_device", return_value=connection),
@@ -897,12 +875,8 @@ class TestTerminalProtocol(SimpleTestCase):
         async def drain():
             writing.set()
 
-        connection = Mock()
-        process = Mock()
-        process.stdout.read = AsyncMock(side_effect=read)
+        connection, process = _mock_ssh_session(read_output=read)
         process.stdin.drain = AsyncMock(side_effect=drain)
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", return_value=True),
             patch.object(consumers, "connect_to_device", return_value=connection),
@@ -937,9 +911,7 @@ class TestTerminalProtocol(SimpleTestCase):
 
         process.stdout.read = AsyncMock(side_effect=read)
         process.stdin.write.side_effect = broken_pipe
-        connection = Mock()
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock()
+        connection = _mock_connection(process)
         with (
             patch.object(consumers, "authorize", return_value=True),
             patch.object(consumers, "connect_to_device", return_value=connection),
@@ -975,9 +947,8 @@ class TestTerminalProtocol(SimpleTestCase):
                 patch.object(TerminalConsumer, "authorization_timeout", 0.05),
                 patch.object(consumers.logger, "warning") as warning,
             ):
-                communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
-                communicator.scope.update(
-                    user=user, url_route={"kwargs": {"device_id": "test-device"}}
+                communicator = _terminal_communicator(
+                    user=user, device_id="test-device"
                 )
                 try:
                     self.assertEqual(await communicator.connect(), (False, 4500))
@@ -1013,10 +984,7 @@ class TestTerminalProtocol(SimpleTestCase):
             patch.object(consumers, "connect_to_device") as connect,
             patch.object(consumers.logger, "warning") as warning,
         ):
-            communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
-            communicator.scope.update(
-                user=user, url_route={"kwargs": {"device_id": "test-device"}}
-            )
+            communicator = _terminal_communicator(user=user, device_id="test-device")
             try:
                 self.assertEqual(await communicator.connect(), (False, 4403))
                 connect.assert_not_called()
@@ -1087,11 +1055,7 @@ class TestTerminalProtocol(SimpleTestCase):
             async def stalled_output(size):
                 await asyncio.Future()
 
-            process = Mock()
-            process.stdout.read = AsyncMock(side_effect=stalled_output)
-            connection = Mock()
-            connection.create_process = AsyncMock(return_value=process)
-            connection.wait_closed = AsyncMock()
+            connection, process = _mock_ssh_session(read_output=stalled_output)
             with (
                 patch.object(consumers, "authorize", return_value=True),
                 patch.object(consumers, "connect_to_device", return_value=connection),
@@ -1148,12 +1112,8 @@ class TestTerminalProtocol(SimpleTestCase):
         async def stalled_output(size):
             await asyncio.Future()
 
-        process = Mock()
+        connection, process = _mock_ssh_session(read_output=stalled_output)
         process.stdin.drain = AsyncMock(side_effect=stalled_drain)
-        process.stdout.read = AsyncMock(side_effect=stalled_output)
-        connection = Mock()
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", return_value=True),
             patch.object(consumers, "connect_to_device", return_value=connection),
@@ -1182,12 +1142,8 @@ class TestTerminalProtocol(SimpleTestCase):
         async def stalled_output(size):
             await asyncio.Future()
 
-        process = Mock()
-        process.stdout.read = AsyncMock(side_effect=stalled_output)
+        connection, process = _mock_ssh_session(read_output=stalled_output)
         process.change_terminal_size.side_effect = OSError("connection lost")
-        connection = Mock()
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", return_value=True),
             patch.object(consumers, "connect_to_device", return_value=connection),
@@ -1209,13 +1165,9 @@ class TestTerminalProtocol(SimpleTestCase):
         async def stalled_output(size):
             await asyncio.Future()
 
-        process = Mock()
+        connection, process = _mock_ssh_session(read_output=stalled_output)
         process.returncode = None
-        process.stdout.read = AsyncMock(side_effect=stalled_output)
         process.stdin.write.side_effect = BrokenPipeError()
-        connection = Mock()
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", return_value=True),
             patch.object(consumers, "connect_to_device", return_value=connection),
@@ -1244,9 +1196,7 @@ class TestTerminalProtocol(SimpleTestCase):
 
         process = Mock()
         process.stdout.read = AsyncMock(return_value=b"")
-        connection = Mock()
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock(side_effect=wait_closed)
+        connection = _mock_connection(process, wait_closed=wait_closed)
         with (
             patch.object(consumers, "authorize", return_value=True),
             patch.object(consumers, "connect_to_device", return_value=connection),
@@ -1275,12 +1225,8 @@ class TestTerminalProtocol(SimpleTestCase):
         async def read_output(size):
             return await output.get()
 
-        process = Mock()
-        process.stdout.read = AsyncMock(side_effect=read_output)
+        connection, process = _mock_ssh_session(read_output=read_output)
         process.stdin.drain = AsyncMock()
-        connection = Mock()
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock()
         with (
             patch.object(consumers, "authorize", return_value=True) as authorize_mock,
             patch.object(consumers, "connect_to_device", return_value=connection),
@@ -1315,11 +1261,7 @@ class TestTerminalProtocol(SimpleTestCase):
             async def read_output(size):
                 await asyncio.Future()
 
-            process = Mock()
-            process.stdout.read = AsyncMock(side_effect=read_output)
-            connection = Mock()
-            connection.create_process = AsyncMock(return_value=process)
-            connection.wait_closed = AsyncMock()
+            connection, process = _mock_ssh_session(read_output=read_output)
             with (
                 patch.object(
                     consumers, "authorize", return_value=True
@@ -1370,11 +1312,7 @@ class TestTerminalProtocol(SimpleTestCase):
         async def read_output(size):
             await asyncio.Future()
 
-        process = Mock()
-        process.stdout.read = AsyncMock(side_effect=read_output)
-        connection = Mock()
-        connection.create_process = AsyncMock(return_value=process)
-        connection.wait_closed = AsyncMock()
+        connection, process = _mock_ssh_session(read_output=read_output)
         layer = get_channel_layer()
         with (
             patch.object(consumers, "authorize", return_value=True),
