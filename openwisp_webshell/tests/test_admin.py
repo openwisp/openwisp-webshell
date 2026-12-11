@@ -10,6 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from openwisp_controller.connection import settings as connection_settings
+from openwisp_controller.connection.commands import ORGANIZATION_ENABLED_COMMANDS
 from openwisp_controller.connection.tests.utils import CreateConnectionsMixin
 from openwisp_webshell.admin import WebshellDeviceAdminMixin, register_device_admin
 from openwisp_webshell.permissions import has_webshell_permission
@@ -443,3 +444,55 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
             reverse("admin:config_device_open_terminal", args=[self.device.pk])
         )
         self.assertEqual(response.status_code, 403)
+
+    def test_organization_without_custom_commands_cannot_open_terminal(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="custom-policy-manager"
+        )
+        self.assertEqual(has_webshell_permission(manager, self.device), True)
+        self.assertEqual(has_webshell_permission(self.user, self.device), True)
+
+        with self.subTest("only the predefined reboot command is allowed"):
+            with patch.dict(
+                ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ("reboot",)}
+            ):
+                self.assertEqual(has_webshell_permission(manager, self.device), False)
+                # Superuser status does not override the organization policy.
+                self.assertEqual(has_webshell_permission(self.user, self.device), False)
+                self.client.force_login(self.user)
+                response = self.client.post(
+                    reverse("admin:config_device_open_terminal", args=[self.device.pk])
+                )
+                self.assertEqual(response.status_code, 403)
+
+        with self.subTest("no commands are allowed"):
+            with patch.dict(ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ()}):
+                self.assertEqual(has_webshell_permission(manager, self.device), False)
+                self.assertEqual(has_webshell_permission(self.user, self.device), False)
+
+        with self.subTest("custom commands are allowed"):
+            with patch.dict(
+                ORGANIZATION_ENABLED_COMMANDS,
+                {str(self.org.pk): ("custom", "reboot")},
+            ):
+                self.assertEqual(has_webshell_permission(manager, self.device), True)
+                self.assertEqual(has_webshell_permission(self.user, self.device), True)
+
+        self.assertEqual(has_webshell_permission(manager, self.device), True)
+
+    def test_custom_command_policy_is_checked_per_organization(self):
+        reboot_only_org = self._create_org(name="Reboot only", slug="reboot-only")
+        reboot_only_device = self._create_device(
+            organization=reboot_only_org, mac_address="00:11:22:33:44:80"
+        )
+        with patch.dict(
+            ORGANIZATION_ENABLED_COMMANDS,
+            {
+                str(self.org.pk): ("custom",),
+                str(reboot_only_org.pk): ("reboot",),
+            },
+        ):
+            self.assertEqual(has_webshell_permission(self.user, self.device), True)
+            self.assertEqual(
+                has_webshell_permission(self.user, reboot_only_device), False
+            )

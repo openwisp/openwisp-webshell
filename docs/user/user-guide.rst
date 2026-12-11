@@ -27,6 +27,13 @@ Users who can :doc:`send commands to a device
 </controller/user/shell-commands>` can also access its Web Shell. By
 default, this includes users in the Administrator and Operator groups.
 
+Web Shell access also requires the organization's command policy to allow
+custom commands. An organization that allows only predefined commands,
+such as reboot, does not allow Web Shell access. This applies to
+superusers as well. To enable Web Shell for such an organization, allow
+custom commands for the organization with the
+``OPENWISP_CONTROLLER_ORGANIZATION_ENABLED_COMMANDS`` setting.
+
 Users can only access devices in organizations they administer. Superusers
 can access devices across all organizations.
 

@@ -12,4 +12,13 @@ def has_webshell_permission(user, device):
         return False
     if device.is_deactivated() or not device.organization.is_active:
         return False
-    return user.is_superuser or user.is_manager(device.organization_id)
+    if not (user.is_superuser or user.is_manager(device.organization_id)):
+        return False
+    # A Web Shell gives an unrestricted shell, so the organization must
+    # allow custom commands. Allowing only predefined commands, such as
+    # reboot, is not enough. Superuser status does not override this
+    # organization command policy.
+    allowed_commands = Command.get_org_allowed_commands(
+        organization_id=device.organization_id
+    )
+    return "custom" in dict(allowed_commands)

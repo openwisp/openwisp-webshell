@@ -22,6 +22,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from swapper import load_model
 
 from openwisp_controller.connection import settings as connection_settings
+from openwisp_controller.connection.commands import ORGANIZATION_ENABLED_COMMANDS
 from openwisp_controller.connection.exceptions import NoWorkingDeviceConnectionError
 from openwisp_controller.connection.models import Credentials, DeviceConnection
 from openwisp_controller.connection.tests.utils import CreateConnectionsMixin
@@ -537,6 +538,38 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
                     manager, self.device.pk
                 )
             probe.assert_not_called()
+
+    def test_organization_without_custom_commands_cannot_open_socket(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="custom-policy-manager"
+        )
+
+        async def assert_socket_rejected_without_ssh_start(user):
+            communicator = _terminal_communicator(user=user, device_id=self.device.pk)
+            with patch(
+                "openwisp_webshell.channels.consumers.connect_to_device"
+            ) as connect:
+                try:
+                    self.assertEqual(await communicator.connect(), (False, 4403))
+                    connect.assert_not_called()
+                finally:
+                    await communicator.disconnect()
+
+        self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), True)
+        with patch.dict(ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ("reboot",)}):
+            self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), False)
+            # Superuser status does not override the organization policy.
+            self.assertEqual(async_to_sync(authorize)(self.user, self.device.pk), False)
+            with patch.object(
+                consumers.DeviceConnection, "get_working_connection"
+            ) as probe:
+                with self.assertRaises(PermissionDenied):
+                    async_to_sync(consumers.get_connection_parameters)(
+                        manager, self.device.pk
+                    )
+                probe.assert_not_called()
+            async_to_sync(assert_socket_rejected_without_ssh_start)(manager)
+        self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), True)
 
 
 class TestTerminalProtocol(SimpleTestCase):
