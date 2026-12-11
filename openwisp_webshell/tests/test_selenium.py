@@ -743,6 +743,111 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             "Notification reconnects must not replace the controlled terminal socket.",
         )
 
+    def test_authorization_errors_explain_why_the_terminal_closed(self):
+        self._start_controlled_socket()
+
+        with self.subTest("authorization unavailable"):
+            self.web_driver.execute_script("""
+                testSocket.onmessage({data: JSON.stringify({status: "ready"})});
+                testSocket.onmessage({data: JSON.stringify({
+                    status: "error", reason: "authorization_unavailable"
+                })});
+            """)
+            self.assertEqual(
+                self.find_element(By.ID, "status").text,
+                "Your access could not be verified. The terminal has been disconnected. "
+                "Start a new session to try again.",
+            )
+            self.assertEqual(
+                self.web_driver.execute_script(
+                    "return testTerminal.options.disableStdin"
+                ),
+                True,
+            )
+
+        with self.subTest("access revoked"):
+            self.find_element(By.ID, "relaunch").click()
+            self.web_driver.execute_async_script("""
+                const done = arguments[0];
+                testSocket.onmessage({data: JSON.stringify({status: "ready"})});
+                testSocket.onmessage({data: new TextEncoder().encode(
+                    "previous line\\r\\n".repeat(60) + "device output"
+                ).buffer});
+                testTerminal.write("", done);
+            """)
+            self.web_driver.execute_script("""
+                testSocket.onmessage({data: JSON.stringify({
+                    status: "error", reason: "authorization_revoked"
+                })});
+            """)
+            self.assertEqual(
+                self.find_element(By.ID, "connection-state").text, "Access revoked"
+            )
+            self.assertEqual(
+                self.find_element(By.ID, "connection-state").get_attribute(
+                    "data-state"
+                ),
+                "error",
+            )
+            self.assertEqual(
+                self.find_element(By.ID, "status").text,
+                "Your access to this device has been revoked. The session has ended. "
+                "You can still view the previous terminal output.",
+            )
+            self.assertEqual(self.find_element(By.ID, "relaunch").is_enabled(), False)
+            self.assertEqual(
+                self.find_element(By.ID, "relaunch").value_of_css_property("cursor"),
+                "not-allowed",
+            )
+            self.assertEqual(
+                self.find_element(By.ID, "search-toggle").is_enabled(), True
+            )
+            WebDriverWait(self.web_driver, 5).until(
+                lambda driver: not driver.find_elements(
+                    By.CSS_SELECTOR, ".xterm-cursor"
+                )
+            )
+            self.assertEqual(
+                self.web_driver.execute_script("""
+                    testTerminal.paste("should not send");
+                    testTerminal.selectAll();
+                    return [testTerminal.options.disableStdin,
+                        testTerminal.getSelection().includes("device output"),
+                        document.getElementById("terminal").inert,
+                        testSocket.messages.filter(message => message.type === "input").length];
+                """),
+                [True, True, False, 0],
+            )
+            self.assertEqual(
+                self.web_driver.execute_script("""
+                    testTerminal.scrollToTop();
+                    const top = testTerminal.buffer.active.viewportY;
+                    testTerminal.scrollToBottom();
+                    return [top, testTerminal.buffer.active.viewportY > top];
+                """),
+                [0, True],
+            )
+            self.find_element(By.ID, "search-toggle").click()
+            self.find_element(By.ID, "search-input").send_keys("device output")
+            WebDriverWait(self.web_driver, 5).until(
+                lambda driver: driver.find_element(By.ID, "search-result").text
+                == "1 of 1"
+            )
+            self.find_element(By.ID, "settings-toggle").click()
+            self.find_element(
+                By.CSS_SELECTOR, '#font-size label:has([value="18"])'
+            ).click()
+            self.assertEqual(
+                self.web_driver.execute_script("return testTerminal.options.fontSize"),
+                18,
+            )
+            self.find_element(By.ID, "fullscreen-toggle").click()
+            WebDriverWait(self.web_driver, 5).until(
+                lambda driver: driver.execute_script(
+                    "return !!document.fullscreenElement"
+                )
+            )
+
 
 @tag("selenium_tests", "ssh_e2e")
 @skipUnless(os.environ.get("WEBSHELL_SSH_E2E") == "1", "SSH container not enabled")

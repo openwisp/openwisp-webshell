@@ -60,6 +60,9 @@
   align-items: center;
   gap: 0.4rem;
 }
+.webshell #relaunch:disabled {
+  cursor: not-allowed;
+}
 .webshell .webshell-tool {
   color: var(--body-fg);
   background: var(--body-bg);

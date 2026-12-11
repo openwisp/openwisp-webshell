@@ -17,13 +17,17 @@ from channels.db import database_sync_to_async
 from channels.exceptions import StopConsumer
 from channels.generic.websocket import AsyncWebsocketConsumer
 from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError
 from swapper import load_model
 
 from openwisp_controller.connection.exceptions import NoWorkingDeviceConnectionError
 
 from ..permissions import has_webshell_permission
+from ..receivers import AUTHORIZATION_GROUP, device_group, user_group
 
+User = get_user_model()
 Device = load_model("config", "Device")
 DeviceConnection = load_model("connection", "DeviceConnection")
 logger = logging.getLogger(__name__)
@@ -37,18 +41,26 @@ CLOSE_INVALID_MESSAGE = 4400
 CLOSE_ACCESS_DENIED = 4403
 
 
+class AuthorizationUnavailable(Exception):
+    """An established terminal must close if access cannot be verified."""
+
+
 @database_sync_to_async
 def authorize(user, device_id):
     try:
+        # A long-lived scope retains Django's user fields and permission caches.
+        user = User.objects.get(pk=user.pk)
         return has_webshell_permission(user, Device.objects.get(pk=device_id))
-    except Device.DoesNotExist:
+    except (User.DoesNotExist, Device.DoesNotExist):
         return False
 
 
 @database_sync_to_async
-def get_connection_parameters(device_id):
+def get_connection_parameters(user, device_id):
     """Get SSH parameters from a working connection selected by Controller."""
     device = Device.objects.get(pk=device_id)
+    if not has_webshell_permission(user, device):
+        raise PermissionDenied
     connection = DeviceConnection.get_working_connection(device)
     try:
         params = connection.get_params()
@@ -59,8 +71,8 @@ def get_connection_parameters(device_id):
         connection.disconnect()
 
 
-async def connect_to_device(device_id):
-    host, port, params = await get_connection_parameters(device_id)
+async def connect_to_device(user, device_id):
+    host, port, params = await get_connection_parameters(user, device_id)
     options = {
         "host": host,
         "port": port,
@@ -89,6 +101,7 @@ async def connect_to_device(device_id):
 class TerminalConsumer(AsyncWebsocketConsumer):
     setup_timeout = 30
     authorization_timeout = 8
+    authorization_interval = 60
     close_timeout = 2
     io_timeout = 15
     # Limit the amount of output awaiting browser processing. Without this
@@ -104,11 +117,13 @@ class TerminalConsumer(AsyncWebsocketConsumer):
 
     async def __call__(self, scope, receive, send):
         self.session = None
+        self.authorization_groups = ()
         try:
             await super().__call__(scope, receive, send)
         finally:
             # A channel layer failure can prevent disconnect() from being called.
             await self.stop()
+            await self.unsubscribe_authorization()
 
     async def dispatch(self, message):
         # Authorization handles its own DB cleanup. Do not send live relay events
@@ -121,6 +136,8 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         elif event == "websocket.disconnect":
             await self.disconnect(message["code"])
             raise StopConsumer()
+        elif event == "authorization.changed":
+            self.authorization_requested.set()
         else:
             await super().dispatch(message)
 
@@ -132,6 +149,7 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         self.output_bytes_available = self.max_unacknowledged_output
         self.output_space_changed = asyncio.Event()
         self.input = asyncio.Queue(maxsize=self.input_queue_size)
+        self.authorization_requested = asyncio.Event()
         self.device_id = self.scope["url_route"]["kwargs"]["device_id"]
         # Authorization must be cancellable when the browser disconnects.
         self.session = asyncio.create_task(self.run_authorized())
@@ -177,16 +195,80 @@ class TerminalConsumer(AsyncWebsocketConsumer):
     async def run_authorized(self):
         if not await self.authorize_connection():
             return
+        self.authorization_groups = (
+            user_group(self.scope["user"].pk),
+            device_group(self.device_id),
+            AUTHORIZATION_GROUP,
+        )
         await self.accept()
         logger.info("Web Shell session starting", extra=self.log_context)
         await self.run_terminal()
+
+    async def unsubscribe_authorization(self):
+        for group in self.authorization_groups:
+            # An unavailable channel layer must not delay SSH cleanup indefinitely.
+            with suppress(Exception):
+                async with asyncio.timeout(self.close_timeout):
+                    await self.channel_layer.group_discard(group, self.channel_name)
+
+    async def check_authorization(self):
+        try:
+            async with asyncio.timeout(self.authorization_timeout):
+                # Subscribe before the first recheck and renew expiring groups later.
+                for group in self.authorization_groups:
+                    try:
+                        await self.channel_layer.group_add(group, self.channel_name)
+                    except Exception as error:
+                        raise AuthorizationUnavailable from error
+                allowed = await authorize(self.scope["user"], self.device_id)
+        except (DatabaseError, TimeoutError) as error:
+            raise AuthorizationUnavailable from error
+        if not allowed:
+            raise PermissionDenied
+
+    async def watch_authorization(self):
+        """Recheck access after channel messages and periodically during a session.
+
+        Periodic checks also catch missed messages and database changes
+        that do not emit model signals.
+        """
+        while True:
+            try:
+                async with asyncio.timeout(self.authorization_interval):
+                    await self.authorization_requested.wait()
+            except TimeoutError:
+                pass
+            self.authorization_requested.clear()
+            await self.check_authorization()
+
+    async def relay_authorized(self):
+        relay = asyncio.create_task(self.relay())
+        watcher = asyncio.create_task(self.watch_authorization())
+        try:
+            done, _ = await asyncio.wait(
+                (relay, watcher), return_when=asyncio.FIRST_COMPLETED
+            )
+            if watcher in done:
+                watcher.result()
+            if relay in done:
+                relay.result()
+        finally:
+            self.closing = True
+            relay.cancel()
+            watcher.cancel()
+            await asyncio.gather(relay, watcher, return_exceptions=True)
 
     async def run_terminal(self):
         status = {"status": "closed"}
         code = CLOSE_NORMAL
         try:
+            # Subscribe before rechecking so revocation between the initial
+            # permission check and group registration cannot be missed.
+            await self.check_authorization()
             async with asyncio.timeout(self.setup_timeout):
-                self.connection = await connect_to_device(self.device_id)
+                self.connection = await connect_to_device(
+                    self.scope["user"], self.device_id
+                )
                 self.process = await self.connection.create_process(
                     term_type="xterm-256color",
                     term_size=(80, 24),
@@ -195,7 +277,27 @@ class TerminalConsumer(AsyncWebsocketConsumer):
                 )
             async with asyncio.timeout(self.io_timeout):
                 await self.send(text_data=json.dumps({"status": "ready"}))
-            await self.relay()
+            await self.relay_authorized()
+        except PermissionDenied:
+            reason = (
+                "authorization_revoked"
+                if self.process is not None
+                else "authorization_denied"
+            )
+            status = {"status": "error", "reason": reason}
+            code = CLOSE_ACCESS_DENIED
+            message = (
+                "Web Shell access revoked"
+                if self.process is not None
+                else "Web Shell access denied during SSH setup"
+            )
+            logger.warning(message, extra=self.log_context)
+        except AuthorizationUnavailable:
+            status = {"status": "error", "reason": "authorization_unavailable"}
+            code = CLOSE_FAILED
+            logger.warning(
+                "Web Shell authorization unavailable", extra=self.log_context
+            )
         except NoWorkingDeviceConnectionError:
             status = {"status": "error", "reason": "no_connection"}
             code = CLOSE_FAILED

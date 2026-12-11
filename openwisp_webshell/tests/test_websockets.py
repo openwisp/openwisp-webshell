@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from contextlib import suppress
 from importlib import reload
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
@@ -13,10 +14,12 @@ from channels.layers import get_channel_layer
 from channels.testing import WebsocketCommunicator
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
+from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from openwisp2 import routing
 from redis.exceptions import ConnectionError as RedisConnectionError
+from swapper import load_model
 
 from openwisp_controller.connection import settings as connection_settings
 from openwisp_controller.connection.exceptions import NoWorkingDeviceConnectionError
@@ -245,12 +248,239 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
         self.device.deactivate()
         self.assertEqual(async_to_sync(authorize)(self.user, self.device.pk), False)
 
+    def test_device_transfer_before_ssh_setup_denies_the_manager(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        unmanaged_org = self._create_org(name="Unmanaged", slug="unmanaged")
+
+        async def transfer_after_authorization(user, device_id):
+            allowed = await authorize(user, device_id)
+            if allowed:
+                await type(self.device).objects.filter(pk=device_id).aupdate(
+                    organization=unmanaged_org
+                )
+            return allowed
+
+        async def check_socket():
+            communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
+            communicator.scope.update(
+                user=manager, url_route={"kwargs": {"device_id": self.device.pk}}
+            )
+            with (
+                patch.object(consumers, "authorize", transfer_after_authorization),
+                patch.object(
+                    consumers.DeviceConnection,
+                    "get_working_connection",
+                    side_effect=NoWorkingDeviceConnectionError(connection=None),
+                ) as probe,
+                patch.object(consumers.asyncssh, "connect") as connect,
+                patch.object(consumers.logger, "warning") as warning,
+            ):
+                try:
+                    self.assertEqual((await communicator.connect())[0], True)
+                    status = await communicator.receive_json_from()
+                    self.assertEqual(
+                        status,
+                        {"status": "error", "reason": "authorization_denied"},
+                        "SSH setup must reject a manager after the device moves "
+                        "to an unmanaged organization.",
+                    )
+                    self.assertEqual(
+                        (await communicator.receive_output())["code"], 4403
+                    )
+                    probe.assert_not_called()
+                    connect.assert_not_called()
+                    warning.assert_called_once()
+                    context = warning.call_args.kwargs["extra"]
+                    self.assertEqual(context["webshell_user_id"], manager.pk)
+                    self.assertEqual(context["webshell_device_id"], self.device.pk)
+                    self.assertEqual(
+                        warning.call_args.args,
+                        ("Web Shell access denied during SSH setup",),
+                    )
+                finally:
+                    with suppress(asyncio.CancelledError):
+                        await communicator.disconnect()
+
+        async_to_sync(check_socket)()
+
+    def test_organization_manager_can_probe_during_setup(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        with patch.object(
+            consumers.DeviceConnection,
+            "get_working_connection",
+            side_effect=NoWorkingDeviceConnectionError(connection=None),
+        ) as probe:
+            with self.assertRaises(NoWorkingDeviceConnectionError):
+                async_to_sync(consumers.get_connection_parameters)(
+                    manager, self.device.pk
+                )
+        self.assertEqual(probe.call_args.args[0].pk, self.device.pk)
+
+    def test_disabling_user_closes_established_terminal_via_signal(self):
+        def disable_user():
+            self.user.is_active = False
+            self.user.save(update_fields=["is_active"])
+
+        self._assert_terminal_revoked(self.user, disable_user)
+
+    def test_bulk_user_disable_is_detected_by_periodic_recheck(self):
+        def disable_without_signal():
+            type(self.user).objects.filter(pk=self.user.pk).update(is_active=False)
+
+        self._assert_terminal_revoked(
+            self.user, disable_without_signal, authorization_interval=0.05
+        )
+
+    def _assert_terminal_revoked(self, user, change, authorization_interval=60):
+        async def exercise():
+            reading = asyncio.Event()
+            read_stopped = asyncio.Event()
+
+            async def read_output(size):
+                reading.set()
+                try:
+                    await asyncio.Future()
+                finally:
+                    read_stopped.set()
+
+            process = Mock()
+            process.stdout.read = AsyncMock(side_effect=read_output)
+            connection = Mock()
+            connection.create_process = AsyncMock(return_value=process)
+            connection.wait_closed = AsyncMock()
+            communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
+            communicator.scope.update(
+                user=user, url_route={"kwargs": {"device_id": self.device.pk}}
+            )
+            with (
+                patch.object(consumers, "connect_to_device", return_value=connection),
+                patch.object(
+                    TerminalConsumer,
+                    "authorization_interval",
+                    authorization_interval,
+                ),
+                patch.object(consumers.logger, "warning") as warning,
+            ):
+                try:
+                    self.assertEqual((await communicator.connect())[0], True)
+                    self.assertEqual(
+                        await communicator.receive_json_from(), {"status": "ready"}
+                    )
+                    await asyncio.wait_for(reading.wait(), timeout=1)
+                    await sync_to_async(change)()
+                    try:
+                        status = await communicator.receive_json_from(timeout=3)
+                    except TimeoutError:
+                        self.fail(
+                            "An established terminal must close after access is revoked."
+                        )
+                    self.assertEqual(
+                        status,
+                        {"status": "error", "reason": "authorization_revoked"},
+                    )
+                    self.assertEqual(
+                        (await communicator.receive_output())["code"], 4403
+                    )
+                    await communicator.send_json_to({"type": "input", "data": "id\r"})
+                    await communicator.disconnect()
+                    process.stdin.write.assert_not_called()
+                    self.assertEqual(read_stopped.is_set(), True)
+                    connection.close.assert_called_once_with()
+                    connection.wait_closed.assert_awaited_once_with()
+                    warning.assert_called_once()
+                finally:
+                    with suppress(asyncio.CancelledError):
+                        await communicator.disconnect()
+
+        async_to_sync(exercise)()
+
+    def test_removing_organization_membership_closes_terminal(self):
+        self._create_org_user(user=self.user, organization=self.org, is_admin=True)
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        org_user = load_model("openwisp_users", "OrganizationUser").objects.get(
+            user=manager, organization=self.org
+        )
+        self._assert_terminal_revoked(manager, org_user.delete)
+
+    def test_transferring_device_closes_previous_managers_terminal(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        unmanaged_org = self._create_org(name="Unmanaged", slug="unmanaged")
+
+        def transfer_device():
+            self.device.organization = unmanaged_org
+            self.device.save(update_fields=["organization"])
+
+        self._assert_terminal_revoked(manager, transfer_device)
+
+    def test_deactivating_device_closes_terminal(self):
+        self._assert_terminal_revoked(self.user, self.device.deactivate)
+
+    def test_deleting_user_closes_terminal(self):
+        self._assert_terminal_revoked(self.user, self.user.delete)
+
+    def test_removing_permission_group_closes_terminal(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        # Removing the default group is the revocation being tested.
+        self._assert_terminal_revoked(manager, manager.groups.clear)
+
+    def test_revoking_group_permission_ignores_stale_user_permission_cache(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        self.assertEqual(manager.has_perm("config.change_device"), True)
+        group = manager.groups.get(name="Administrator")
+        permission = group.permissions.get(
+            content_type__app_label="config", codename="change_device"
+        )
+
+        def revoke_permission():
+            # The default group must be changed to exercise group-wide revocation.
+            group.permissions.remove(permission)
+
+        self._assert_terminal_revoked(manager, revoke_permission)
+
+    def test_setup_adapter_rejects_transferred_device_without_probing(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        unmanaged_org = self._create_org(name="Unmanaged", slug="unmanaged")
+        type(self.device).objects.filter(pk=self.device.pk).update(
+            organization=unmanaged_org
+        )
+        with patch.object(
+            consumers.DeviceConnection, "get_working_connection"
+        ) as probe:
+            with self.assertRaises(PermissionDenied):
+                async_to_sync(consumers.get_connection_parameters)(
+                    manager, self.device.pk
+                )
+            probe.assert_not_called()
+
+    def test_fresh_manager_authorization_query_budget(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        # Memberships are cached by OpenWISP; user fields and both Django
+        # permission sources must still be loaded for each recheck.
+        with self.assertNumQueries(4):
+            self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), True)
+
 
 class TestTerminalProtocol(SimpleTestCase):
     async def _connect(self):
         communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
         communicator.scope.update(
-            user=Mock(), url_route={"kwargs": {"device_id": "test-device"}}
+            user=Mock(pk=123), url_route={"kwargs": {"device_id": "test-device"}}
         )
         connected, _ = await communicator.connect()
         self.assertEqual(connected, True)
@@ -277,7 +507,7 @@ class TestTerminalProtocol(SimpleTestCase):
         started = asyncio.Event()
         cancelled = asyncio.Event()
 
-        async def stalled_connection(device_id):
+        async def stalled_connection(user, device_id):
             started.set()
             try:
                 await asyncio.Future()
@@ -1035,3 +1265,135 @@ class TestTerminalProtocol(SimpleTestCase):
         route = get_routes()[0]
         match = route.resolve(f"ws/webshell/{device_id}/")
         self.assertEqual(match.kwargs, {"device_id": device_id})
+
+    async def test_authorization_messages_recheck_without_closing_allowed_session(
+        self,
+    ):
+        rechecking = asyncio.Event()
+        output = asyncio.Queue()
+
+        async def read_output(size):
+            return await output.get()
+
+        process = Mock()
+        process.stdout.read = AsyncMock(side_effect=read_output)
+        process.stdin.drain = AsyncMock()
+        connection = Mock()
+        connection.create_process = AsyncMock(return_value=process)
+        connection.wait_closed = AsyncMock()
+        with (
+            patch.object(consumers, "authorize", return_value=True) as authorize_mock,
+            patch.object(consumers, "connect_to_device", return_value=connection),
+        ):
+            communicator = await self._connect()
+            try:
+                self.assertEqual(
+                    await communicator.receive_json_from(), {"status": "ready"}
+                )
+
+                async def allow(user, device_id):
+                    rechecking.set()
+                    return True
+
+                authorize_mock.side_effect = allow
+                await get_channel_layer().group_send(
+                    consumers.user_group(123), {"type": "authorization.changed"}
+                )
+                await asyncio.wait_for(rechecking.wait(), timeout=1)
+                await output.put(b"still connected")
+                self.assertEqual(await communicator.receive_from(), b"still connected")
+                await communicator.send_json_to({"type": "ack", "bytes": 15})
+                connection.close.assert_not_called()
+            finally:
+                await communicator.disconnect()
+
+    async def test_reauthorization_failure_closes_established_terminal(self):
+        async def stalled_authorization(user, device_id):
+            await asyncio.Future()
+
+        async def check_failure(failure):
+            async def read_output(size):
+                await asyncio.Future()
+
+            process = Mock()
+            process.stdout.read = AsyncMock(side_effect=read_output)
+            connection = Mock()
+            connection.create_process = AsyncMock(return_value=process)
+            connection.wait_closed = AsyncMock()
+            with (
+                patch.object(
+                    consumers, "authorize", return_value=True
+                ) as authorize_mock,
+                patch.object(consumers, "connect_to_device", return_value=connection),
+                patch.object(TerminalConsumer, "authorization_timeout", 0.05),
+                patch.object(consumers.logger, "warning") as warning,
+            ):
+                communicator = await self._connect()
+                try:
+                    self.assertEqual(
+                        await communicator.receive_json_from(), {"status": "ready"}
+                    )
+                    authorize_mock.side_effect = failure
+                    await get_channel_layer().group_send(
+                        consumers.user_group(123), {"type": "authorization.changed"}
+                    )
+                    self.assertEqual(
+                        await communicator.receive_json_from(),
+                        {"status": "error", "reason": "authorization_unavailable"},
+                    )
+                    self.assertEqual(
+                        (await communicator.receive_output())["code"], 4500
+                    )
+                    connection.close.assert_called_once_with()
+                    warning.assert_called_once()
+                    self.assertNotIn("database secret", str(warning.call_args))
+                finally:
+                    await communicator.disconnect()
+
+        with self.subTest("database unavailable"):
+            await check_failure(DatabaseError("database secret"))
+
+        with self.subTest("authorization timed out"):
+            await check_failure(stalled_authorization)
+
+    async def test_disconnect_cancels_authorization_watcher_and_discards_groups(self):
+        watching = asyncio.Event()
+        stopped = asyncio.Event()
+
+        async def watch(consumer):
+            watching.set()
+            try:
+                await asyncio.Future()
+            finally:
+                stopped.set()
+
+        async def read_output(size):
+            await asyncio.Future()
+
+        process = Mock()
+        process.stdout.read = AsyncMock(side_effect=read_output)
+        connection = Mock()
+        connection.create_process = AsyncMock(return_value=process)
+        connection.wait_closed = AsyncMock()
+        layer = get_channel_layer()
+        with (
+            patch.object(consumers, "authorize", return_value=True),
+            patch.object(consumers, "connect_to_device", return_value=connection),
+            patch.object(TerminalConsumer, "watch_authorization", watch),
+            patch.object(layer, "group_discard", wraps=layer.group_discard) as discard,
+        ):
+            communicator = await self._connect()
+            self.assertEqual(
+                await communicator.receive_json_from(), {"status": "ready"}
+            )
+            await asyncio.wait_for(watching.wait(), timeout=1)
+            await communicator.disconnect()
+            self.assertEqual(stopped.is_set(), True)
+            self.assertEqual(
+                {call.args[0] for call in discard.await_args_list},
+                {
+                    consumers.user_group(123),
+                    consumers.device_group("test-device"),
+                    consumers.AUTHORIZATION_GROUP,
+                },
+            )

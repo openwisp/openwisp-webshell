@@ -35,6 +35,9 @@ django.jQuery(function ($) {
     no_connection: output.noConnection,
     authentication: output.authentication,
     host_key: output.hostKey,
+    authorization_denied: output.accessDenied,
+    authorization_revoked: output.accessRevoked,
+    authorization_unavailable: output.authorizationUnavailable,
   };
   const searchHighlightLimit = 1000;
   let terminal;
@@ -45,13 +48,15 @@ django.jQuery(function ($) {
   let lastSize;
   let hasOutput = false;
   let sessionClosed = false;
+  let accessRevoked = false;
   let slowTimer;
 
   // Session presentation
   function updateConnectionState(nextState, message, failed = false) {
     const wasConnected = state === "ready" || state === "closing";
     let label = nextState;
-    if (failed) label = wasConnected ? "interrupted" : "failed";
+    if (accessRevoked) label = "revoked";
+    else if (failed) label = wasConnected ? "interrupted" : "failed";
     state = nextState;
     if (state !== "connecting") clearTimeout(slowTimer);
     if (state !== "ready" && $disconnectDialog.prop("open")) {
@@ -61,7 +66,7 @@ django.jQuery(function ($) {
     $stateLabel
       .attr("data-state", failed ? "error" : state)
       .text($stateLabel.data(label));
-    if (state === "ended") {
+    if (state === "ended" && !accessRevoked) {
       if (hasOutput && !sessionClosed) message += ` ${output.outputPreserved}`;
       message += ` ${output.newSession}`;
     }
@@ -85,7 +90,10 @@ django.jQuery(function ($) {
     } else if (state === "connecting") {
       message = $placeholder.data("connecting");
     }
-    $placeholder.prop("hidden", !sessionClosed && (state === "ready" || hasOutput));
+    $placeholder.prop(
+      "hidden",
+      !sessionClosed && (state === "ready" || hasOutput || accessRevoked),
+    );
     $loader.prop("hidden", state !== "connecting");
     $placeholderIcon.prop("hidden", state === "connecting");
     $placeholderMessage.text(message);
@@ -103,7 +111,10 @@ django.jQuery(function ($) {
     let action = $relaunch.data("connect");
     if (state === "idle") action = $relaunch.data("startSession");
     else if (label === "failed") action = $relaunch.data("retry");
-    $relaunch.prop("hidden", state !== "idle" && state !== "ended").text(action);
+    $relaunch
+      .prop("hidden", state !== "idle" && state !== "ended")
+      .prop("disabled", accessRevoked)
+      .text(action);
   }
 
   function showSlowConnection(peer) {
@@ -201,6 +212,7 @@ django.jQuery(function ($) {
   }
 
   function startSession() {
+    if (accessRevoked) return;
     prepareTerminal();
     updateConnectionState("connecting", output.connecting);
     const peer = new WebSocket(
@@ -250,6 +262,12 @@ django.jQuery(function ($) {
     } else if (message.status === "cancelled") {
       updateConnectionState("ended", output.cancelled);
     } else if (message.status === "error") {
+      if (message.reason === "authorization_revoked") {
+        accessRevoked = true;
+        sessionClosed = false;
+        // Hide the cursor without changing the saved output or terminal theme.
+        terminal.write("\x1b[?25l");
+      }
       updateConnectionState("ended", errors[message.reason] || output.failed, true);
     }
   }

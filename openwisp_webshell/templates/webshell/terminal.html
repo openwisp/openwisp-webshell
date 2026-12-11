@@ -20,7 +20,7 @@
   <script defer src="{% static 'webshell/vendor/xterm/lib/xterm.js' %}"></script>
   <script defer src="{% static 'webshell/vendor/addon-fit/lib/addon-fit.js' %}"></script>
   <script defer src="{% static 'webshell/vendor/addon-search/lib/addon-search.js' %}"></script>
-  <script defer src="{% static 'webshell/js/terminal.js' %}?v=terminal-jquery-1"></script>
+  <script defer src="{% static 'webshell/js/terminal.js' %}"></script>
 {% endblock %}
 
 {% block bodyclass %}webshell{% endblock %}
@@ -45,7 +45,7 @@
       <span id="connection-state" class="webshell-state" role="status"
         data-idle="{% translate 'Not connected' %}" data-connecting="{% translate 'Connecting' %}" data-slow="{% translate 'Slow connection' %}" data-ready="{% translate 'Connected' %}"
         data-closing="{% translate 'Disconnecting' %}" data-ended="{% translate 'Session ended' %}"
-        data-failed="{% translate 'Connection failed' %}" data-interrupted="{% translate 'Connection interrupted' %}">{% if autostart %}{% translate "Connecting" %}{% else %}{% translate "Not connected" %}{% endif %}</span>
+        data-failed="{% translate 'Connection failed' %}" data-interrupted="{% translate 'Connection interrupted' %}" data-revoked="{% translate 'Access revoked' %}">{% if autostart %}{% translate "Connecting" %}{% else %}{% translate "Not connected" %}{% endif %}</span>
     </div>
     <div class="webshell-actions">
       <button id="disconnect" class="button" type="button"{% if not autostart %} hidden{% endif %}>{% if autostart %}{% translate "Cancel" %}{% else %}{% translate "Disconnect" %}{% endif %}</button>
@@ -105,6 +105,9 @@
         data-no-connection="{% translate 'No working SSH connection is available.' %}"
         data-authentication="{% translate 'SSH authentication failed.' %}"
         data-host-key="{% translate 'The device host key could not be verified.' %}"
+        data-access-denied="{% translate 'You no longer have permission to access this device.' %}"
+        data-access-revoked="{% translate 'Your access to this device has been revoked. The session has ended. You can still view the previous terminal output.' %}"
+        data-authorization-unavailable="{% translate 'Your access could not be verified. The terminal has been disconnected.' %}"
         data-stalled="{% translate 'Terminal communication stalled. Output or command delivery may be incomplete.' %}"
         data-device-lost="{% translate 'Connection to the device was lost. Command delivery may be incomplete.' %}"
         data-socket-lost="{% translate 'Connection to OpenWISP was lost. Command delivery may be incomplete.' %}"

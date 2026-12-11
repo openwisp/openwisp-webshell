@@ -16,6 +16,11 @@ from openwisp_webshell.channels.consumers import (
 
 
 class TestSSHAdapter(SimpleTestCase):
+    def setUp(self):
+        self.user = Mock(is_superuser=True)
+        self.device = Mock()
+        self.device.is_deactivated.return_value = False
+
     async def test_controller_selected_destination_and_probe_cleanup(self):
         selected = Mock()
         selected.get_params.return_value = {"username": "root", "password": "secret"}
@@ -28,14 +33,15 @@ class TestSSHAdapter(SimpleTestCase):
         )
         with (
             patch(
-                "openwisp_webshell.channels.consumers.Device.objects.get"
+                "openwisp_webshell.channels.consumers.Device.objects.get",
+                return_value=self.device,
             ) as get_device,
             patch(
                 "openwisp_webshell.channels.consumers.DeviceConnection.get_working_connection",
                 return_value=selected,
             ) as get_working,
         ):
-            host, port, params = await get_connection_parameters("device-id")
+            host, port, params = await get_connection_parameters(self.user, "device-id")
         self.assertEqual((host, port), ("2001:db8::1", 2222))
         self.assertEqual(params["password"], "secret")
         get_working.assert_called_once_with(get_device.return_value)
@@ -45,14 +51,17 @@ class TestSSHAdapter(SimpleTestCase):
         selected = Mock()
         selected.connector_instance.shell.get_transport.side_effect = OSError()
         with (
-            patch("openwisp_webshell.channels.consumers.Device.objects.get"),
+            patch(
+                "openwisp_webshell.channels.consumers.Device.objects.get",
+                return_value=self.device,
+            ),
             patch(
                 "openwisp_webshell.channels.consumers.DeviceConnection.get_working_connection",
                 return_value=selected,
             ),
         ):
             with self.assertRaises(OSError):
-                await get_connection_parameters("device-id")
+                await get_connection_parameters(self.user, "device-id")
         selected.disconnect.assert_called_once_with()
 
     @override_settings(OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE="/tmp/opencode/hosts.txt")
@@ -72,7 +81,7 @@ class TestSSHAdapter(SimpleTestCase):
                 "openwisp_webshell.channels.consumers.asyncssh.connect", AsyncMock()
             ) as connect,
         ):
-            await connect_to_device("device-id")
+            await connect_to_device(self.user, "device-id")
         options = connect.call_args.kwargs
         self.assertEqual(options["password"], "secret")
         self.assertEqual(options["client_keys"], None)
@@ -104,7 +113,7 @@ class TestSSHAdapter(SimpleTestCase):
                 "openwisp_webshell.channels.consumers.asyncssh.connect", AsyncMock()
             ) as connect,
         ):
-            await connect_to_device("device-id")
+            await connect_to_device(self.user, "device-id")
         import_key.assert_called_once_with("private-key", "secret")
         self.assertEqual(
             connect.call_args.kwargs["client_keys"], [import_key.return_value]
@@ -155,7 +164,7 @@ class TestSSHAdapter(SimpleTestCase):
                     ),
                 ):
                     connecting = asyncio.create_task(
-                        connect_to_device("synthetic-device")
+                        connect_to_device(self.user, "synthetic-device")
                     )
                     try:
                         await asyncio.wait_for(authenticating.wait(), timeout=5)
@@ -195,13 +204,18 @@ class TestSSHAdapter(SimpleTestCase):
             return selected
 
         with (
-            patch("openwisp_webshell.channels.consumers.Device.objects.get"),
+            patch(
+                "openwisp_webshell.channels.consumers.Device.objects.get",
+                return_value=self.device,
+            ),
             patch(
                 "openwisp_webshell.channels.consumers.DeviceConnection.get_working_connection",
                 side_effect=delayed_probe,
             ),
         ):
-            task = asyncio.create_task(get_connection_parameters("synthetic-device"))
+            task = asyncio.create_task(
+                get_connection_parameters(self.user, "synthetic-device")
+            )
             try:
                 self.assertEqual(await asyncio.to_thread(started.wait, 5), True)
                 task.cancel()
@@ -233,17 +247,24 @@ class TestSSHAdapter(SimpleTestCase):
             return selected
 
         with (
-            patch("openwisp_webshell.channels.consumers.Device.objects.get"),
+            patch(
+                "openwisp_webshell.channels.consumers.Device.objects.get",
+                return_value=self.device,
+            ),
             patch(
                 "openwisp_webshell.channels.consumers.DeviceConnection.get_working_connection",
                 side_effect=delayed_probe,
             ),
         ):
-            first = asyncio.create_task(get_connection_parameters("first-device"))
+            first = asyncio.create_task(
+                get_connection_parameters(self.user, "first-device")
+            )
             second = None
             try:
                 self.assertEqual(await asyncio.to_thread(first_started.wait, 1), True)
-                second = asyncio.create_task(get_connection_parameters("second-device"))
+                second = asyncio.create_task(
+                    get_connection_parameters(self.user, "second-device")
+                )
                 self.assertEqual(
                     await asyncio.to_thread(second_started.wait, 0.1),
                     False,

@@ -12,5 +12,7 @@ class WebshellConfig(AppConfig):
 
     def ready(self):
         from .admin import register_device_admin
+        from .receivers import register_authorization_receivers
 
         register_device_admin()
+        register_authorization_receivers()
