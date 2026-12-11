@@ -6,7 +6,7 @@ from contextlib import suppress
 from importlib import reload
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncssh
 from asgiref.sync import async_to_sync, sync_to_async
@@ -560,12 +560,26 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
 
         async def assert_socket_rejected_without_ssh_start(user):
             communicator = _terminal_communicator(user=user, device_id=self.device.pk)
-            with patch(
-                "openwisp_webshell.channels.consumers.connect_to_device"
-            ) as connect:
+            with (
+                patch(
+                    "openwisp_webshell.channels.consumers.connect_to_device"
+                ) as connect,
+                patch.object(consumers.logger, "warning") as warning,
+            ):
                 try:
                     self.assertEqual(await communicator.connect(), (False, 4403))
                     connect.assert_not_called()
+                    warning.assert_called_once()
+                    (message,) = warning.call_args.args
+                    context = warning.call_args.kwargs["extra"]
+                    self.assertEqual(message, "Web Shell session rejected")
+                    self.assertEqual(
+                        context["webshell_failure_reason"], "authorization_denied"
+                    )
+                    self.assertEqual(context["webshell_user_id"], user.pk)
+                    self.assertEqual(context["webshell_device_id"], self.device.pk)
+                    session_id = context["webshell_session_id"]
+                    self.assertEqual(str(UUID(session_id)), session_id)
                 finally:
                     await communicator.disconnect()
 
