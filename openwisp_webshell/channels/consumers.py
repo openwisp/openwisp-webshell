@@ -50,7 +50,8 @@ def authorize(user, device_id):
     try:
         # A long-lived scope retains Django's user fields and permission caches.
         user = User.objects.get(pk=user.pk)
-        return has_webshell_permission(user, Device.objects.get(pk=device_id))
+        device = Device.objects.select_related("organization").get(pk=device_id)
+        return has_webshell_permission(user, device)
     except (User.DoesNotExist, Device.DoesNotExist):
         return False
 
@@ -58,7 +59,7 @@ def authorize(user, device_id):
 @database_sync_to_async
 def get_connection_parameters(user, device_id):
     """Get SSH parameters from a working connection selected by Controller."""
-    device = Device.objects.get(pk=device_id)
+    device = Device.objects.select_related("organization").get(pk=device_id)
     if not has_webshell_permission(user, device):
         raise PermissionDenied
     connection = DeviceConnection.get_working_connection(device)

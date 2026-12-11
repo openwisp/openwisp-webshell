@@ -128,6 +128,24 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         )
         self.assertEqual(response.status_code, 403)
 
+    def test_device_in_disabled_organization_is_rejected(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        self.assertEqual(has_webshell_permission(manager, self.device), True)
+        self.org.is_active = False
+        self.org.save(update_fields=["is_active"])
+        self.assertEqual(has_webshell_permission(manager, self.device), False)
+        self.assertEqual(has_webshell_permission(self.user, self.device), False)
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("admin:config_device_open_terminal", args=[self.device.pk])
+        )
+        self.assertEqual(response.status_code, 403)
+        self.org.is_active = True
+        self.org.save(update_fields=["is_active"])
+        self.assertEqual(has_webshell_permission(self.user, self.device), True)
+
     def test_terminal_page_uses_admin_layout(self):
         self.client.force_login(self.user)
         response = self.client.post(
@@ -191,6 +209,22 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
             response,
             reverse("admin:config_device_open_terminal", args=[self.device.pk]),
         )
+
+    def test_device_hides_webshell_for_disabled_organization(self):
+        self.device.last_ip = "192.0.2.1"
+        self.device.save()
+        self._create_device_connection(
+            device=self.device, update_strategy=self.update_strategy
+        )
+        self.org.is_active = False
+        self.org.save(update_fields=["is_active"])
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("admin:config_device_changelist"))
+        self.assertNotContains(response, "webshell-changelist-button")
+        response = self.client.get(
+            reverse("admin:config_device_change", args=[self.device.pk])
+        )
+        self.assertNotContains(response, "Open Web Shell")
 
     def test_device_changelist_hides_webshell_without_an_ip_address(self):
         self._create_device_connection(

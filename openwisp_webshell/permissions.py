@@ -7,6 +7,6 @@ def has_webshell_permission(user, device):
         return False
     if not user.has_perm("config.change_device"):
         return False
-    if device.is_deactivated():
+    if device.is_deactivated() or not device.organization.is_active:
         return False
     return user.is_superuser or user.is_manager(device.organization_id)

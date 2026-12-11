@@ -483,6 +483,15 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
         with self.assertNumQueries(4):
             self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), True)
 
+    def test_disabled_organization_socket_is_rejected(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), True)
+        type(self.org).objects.filter(pk=self.org.pk).update(is_active=False)
+        self.assertEqual(async_to_sync(authorize)(manager, self.device.pk), False)
+        self.assertEqual(async_to_sync(authorize)(self.user, self.device.pk), False)
+
 
 class TestTerminalProtocol(SimpleTestCase):
     async def _connect(self):
