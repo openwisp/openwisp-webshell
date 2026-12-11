@@ -1,0 +1,137 @@
+{% extends "admin/base_site.html" %}
+{% load i18n static %}
+
+{% block title %}{% blocktranslate with name=device.name %}Web Shell: {{ name }}{% endblocktranslate %} | {{ site_title }}{% endblock %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'webshell/vendor/xterm/css/xterm.css' %}" />
+  {# Keep cached styles and scripts in sync with the terminal markup. #}
+  <link rel="stylesheet" href="{% static 'webshell/css/terminal.css' %}?v=terminal-layout-21" />
+{% endblock %}
+
+{% block extrahead %}
+  {{ block.super }}
+  {# Notifications may load jQuery; the terminal also needs it without the widget. #}
+  {% if 'jquery' not in block.super %}
+    <script src="{% static 'admin/js/vendor/jquery/jquery.min.js' %}"></script>
+    <script src="{% static 'admin/js/jquery.init.js' %}"></script>
+  {% endif %}
+  <script defer src="{% static 'webshell/vendor/xterm/lib/xterm.js' %}"></script>
+  <script defer src="{% static 'webshell/vendor/addon-fit/lib/addon-fit.js' %}"></script>
+  <script defer src="{% static 'webshell/vendor/addon-search/lib/addon-search.js' %}"></script>
+  <script defer src="{% static 'webshell/js/terminal.js' %}"></script>
+{% endblock %}
+
+{% block bodyclass %}webshell{% endblock %}
+
+{% block breadcrumbs %}
+  <div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">{% translate "Home" %}</a>
+    &rsaquo; <a href="{% url 'admin:config_device_changelist' %}">{% translate "Devices" %}</a>
+    {% if device.pk %}&rsaquo; <a href="{% url 'admin:config_device_change' device.pk %}">{{ device.name }}</a>{% endif %}
+    &rsaquo; {% translate "Web Shell" %}
+  </div>
+{% endblock %}
+
+{% block content_title %}{% endblock %}
+{% block content_subtitle %}{% endblock %}
+
+{% block content %}
+<div id="webshell-console" data-scheme="dark" data-autostart="{{ autostart|yesno:'true,false' }}">
+  <div class="webshell-header">
+    <div class="webshell-heading">
+      <h1>{% translate "Web Shell" %} <span>({{ device.name }})</span></h1>
+      <span id="connection-state" class="webshell-state" role="status"
+        data-idle="{% translate 'Not connected' %}" data-connecting="{% translate 'Connecting' %}" data-slow="{% translate 'Slow connection' %}" data-ready="{% translate 'Connected' %}"
+        data-closing="{% translate 'Disconnecting' %}" data-ended="{% translate 'Session ended' %}"
+        data-failed="{% translate 'Connection failed' %}" data-interrupted="{% translate 'Connection interrupted' %}" data-revoked="{% translate 'Access revoked' %}">{% if autostart %}{% translate "Connecting" %}{% else %}{% translate "Not connected" %}{% endif %}</span>
+    </div>
+    <div class="webshell-actions">
+      <button id="disconnect" class="button" type="button"{% if not autostart %} hidden{% endif %}>{% if autostart %}{% translate "Cancel" %}{% else %}{% translate "Disconnect" %}{% endif %}</button>
+      <button id="relaunch" class="button webshell-action" type="button"{% if autostart %} hidden{% endif %} data-start-session="{% translate 'Start session' %}" data-connect="{% translate 'Connect' %}" data-retry="{% translate 'Retry' %}">{% translate "Start session" %}</button>
+      <button id="search-toggle" class="button webshell-tool" type="button" aria-controls="search-panel" aria-expanded="false" title="{% translate 'Search terminal output' %}"><span class="webshell-icon webshell-icon-search" aria-hidden="true"></span><span class="webshell-tool-label">{% translate "Search terminal output" %}</span></button>
+      <div class="webshell-settings">
+        <button id="settings-toggle" class="button webshell-tool" type="button" aria-controls="settings-panel" aria-expanded="false" title="{% translate 'Terminal settings' %}"><span class="webshell-icon webshell-icon-settings" aria-hidden="true"></span><span class="webshell-tool-label">{% translate "Terminal settings" %}</span></button>
+        <div id="settings-panel" class="webshell-popover" hidden>
+          <div class="webshell-settings-heading"><strong>{% translate "Terminal settings" %}</strong><button id="settings-reset" type="button">{% translate "Reset to defaults" %}</button></div>
+          <fieldset id="font-size" class="webshell-segments">
+            <legend>{% translate "Font size" %}</legend>
+            <label><input type="radio" name="font-size" value="12"><span>12px</span></label>
+            <label><input type="radio" name="font-size" value="14" checked><span>14px</span></label>
+            <label><input type="radio" name="font-size" value="16"><span>16px</span></label>
+            <label><input type="radio" name="font-size" value="18"><span>18px</span></label>
+          </fieldset>
+          <label for="color-scheme">{% translate "Color scheme" %}</label>
+          <select id="color-scheme">
+            <option value="dark">{% translate "Dark" %}</option>
+            <option value="light">{% translate "Light" %}</option>
+          </select>
+          <fieldset id="cursor-style" class="webshell-segments">
+            <legend>{% translate "Cursor style" %}</legend>
+            <label><input type="radio" name="cursor-style" value="block" checked><span>{% translate "Block" %}</span></label>
+            <label><input type="radio" name="cursor-style" value="underline"><span>{% translate "Underline" %}</span></label>
+            <label><input type="radio" name="cursor-style" value="bar"><span>{% translate "Bar" %}</span></label>
+          </fieldset>
+        </div>
+      </div>
+      <button id="fullscreen-toggle" class="button webshell-tool" type="button" hidden aria-pressed="false" title="{% translate 'Fullscreen' %}"
+        data-enter="{% translate 'Fullscreen' %}" data-exit="{% translate 'Exit fullscreen' %}"
+        data-error="{% translate 'Fullscreen is unavailable.' %}"><span class="webshell-icon webshell-icon-fullscreen" aria-hidden="true"></span><span id="fullscreen-label" class="webshell-tool-label">{% translate "Fullscreen" %}</span></button>
+    </div>
+  </div>
+  <dialog id="disconnect-dialog" aria-labelledby="disconnect-title" aria-describedby="disconnect-description">
+    <h2 id="disconnect-title">{% translate "Disconnect SSH session?" %}</h2>
+    <p id="disconnect-description">{% blocktranslate with name=device.name %}Disconnecting will terminate the SSH session on {{ name }} and may interrupt running commands.{% endblocktranslate %}</p>
+    <div class="webshell-actions">
+      <button id="disconnect-cancel" class="button" type="button">{% translate "Cancel" %}</button>
+      <button id="disconnect-confirm" class="danger-btn" type="button">{% translate "Disconnect" %}</button>
+    </div>
+  </dialog>
+  <ul class="messagelist webshell-status-list">
+    <li id="status" role="status"
+        data-idle="{% translate 'No active SSH session. Start a session when ready.' %}"
+        data-connecting="{% blocktranslate with name=device.name %}Establishing SSH connection to {{ name }}... Terminal input is unavailable until connected.{% endblocktranslate %}"
+        data-slow="{% blocktranslate with name=device.name %}Connection is taking longer than expected. Still attempting to reach {{ name }}. You can cancel and try again.{% endblocktranslate %}"
+        data-ready="{% translate 'Connected' %}"
+        data-closed="{% translate 'SSH session closed.' %}"
+        data-cancelled="{% translate 'Connection cancelled.' %}"
+        data-output-preserved="{% translate 'Previous terminal output is available below (input disabled).' %}"
+        data-new-session="{% translate 'Start a new session to try again.' %}"
+        data-cancel="{% translate 'Cancel' %}"
+        data-disconnect="{% translate 'Disconnect' %}"
+        data-disconnecting="{% translate 'Disconnecting...' %}"
+        data-timeout="{% translate 'Connection to the device timed out.' %}"
+        data-no-connection="{% translate 'No working SSH connection is available.' %}"
+        data-authentication="{% translate 'SSH authentication failed.' %}"
+        data-host-key="{% translate 'The device host key could not be verified.' %}"
+        data-access-denied="{% translate 'You no longer have permission to access this device.' %}"
+        data-access-revoked="{% translate 'Your access to this device has been revoked. The session has ended. You can still view the previous terminal output.' %}"
+        data-authorization-unavailable="{% translate 'Your access could not be verified. The terminal has been disconnected.' %}"
+        data-stalled="{% translate 'Terminal communication stalled. Output or command delivery may be incomplete.' %}"
+        data-device-lost="{% translate 'Connection to the device was lost. Command delivery may be incomplete.' %}"
+        data-socket-lost="{% translate 'Connection to OpenWISP was lost. Command delivery may be incomplete.' %}"
+        data-input-limit="{% translate 'Input was not sent. Send a smaller paste or wait for the connection to catch up.' %}"
+        data-input-full="{% translate 'The device did not keep up with input. Command delivery may be incomplete.' %}"
+        data-failed="{% translate 'Unable to establish or maintain the Web Shell session.' %}"
+      >{% if autostart %}{% translate "Connecting to device..." %}{% else %}{% translate "No active SSH session. Start a session when ready." %}{% endif %}</li>
+  </ul>
+  <p id="controls-message" role="status"></p>
+  <div class="webshell-terminal">
+    <div id="search-panel" hidden role="search">
+      <label class="webshell-tool-label" for="search-input">{% translate "Search terminal output" %}</label>
+      <span class="webshell-icon webshell-icon-search" aria-hidden="true"></span>
+      <input id="search-input" type="search" autocomplete="off" />
+    <span id="search-result" role="status" data-no-matches="{% translate 'No matches' %}" data-match-count="{% translate '{current} of {total}' %}" data-matches="{% translate '{total} matches' %}" data-match-limit="{% translate '{current} of at least {total}' %}" data-matches-limit="{% translate 'At least {total} matches' %}"></span>
+      <button id="search-previous" class="button webshell-tool" type="button" title="{% translate 'Previous match' %}" aria-label="{% translate 'Previous match' %}"><span class="webshell-icon webshell-icon-up" aria-hidden="true"></span></button>
+      <button id="search-next" class="button webshell-tool" type="button" title="{% translate 'Next match' %}" aria-label="{% translate 'Next match' %}"><span class="webshell-icon webshell-icon-down" aria-hidden="true"></span></button>
+      <button id="search-close" class="button webshell-tool" type="button" title="{% translate 'Close search' %}" aria-label="{% translate 'Close search' %}"><span class="webshell-icon webshell-icon-close" aria-hidden="true"></span></button>
+    </div>
+    <div id="terminal" data-device-id="{{ device.pk }}"></div>
+    <div id="terminal-placeholder" class="webshell-placeholder" aria-hidden="true"
+      data-connecting="{% translate 'Connecting to the device...' %}"
+      data-empty="{% translate 'No active SSH session. Start a session when ready.' %}"
+      data-disconnected="{% translate 'Session disconnected. Start a new session to reconnect.' %}"><div id="terminal-loader" class="ow-loading-spinner" hidden></div><span id="terminal-placeholder-icon" class="webshell-icon webshell-icon-terminal" aria-hidden="true"></span><span id="placeholder-message">{% if autostart %}{% translate "Connecting to the device..." %}{% else %}{% translate "No active SSH session. Start a session when ready." %}{% endif %}</span></div>
+  </div>
+</div>
+{% endblock %}

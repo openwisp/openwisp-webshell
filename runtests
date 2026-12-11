@@ -1,0 +1,126 @@
+#!/usr/bin/env python
+
+"""Run Web Shell tests and validate focused Django test labels."""
+
+import os
+import subprocess
+import sys
+
+from django.core.management import execute_from_command_line
+
+from openwisp_utils.test.runner import (
+    InvalidTestArgument,
+    compile_test_label_pattern,
+    prepare_focused_django_tests,
+    validate_test_labels,
+)
+
+
+def run_full_suite():
+    """Run the CI coverage and browser configurations."""
+    # Parallel data files allow coverage combine to find each run, including retries.
+    command = ["coverage", "run", "--parallel-mode", "./runtests", "--suite"]
+    suite = ["./runtests", "--suite"]
+    standard_args = ["--exclude-tag=selenium_tests", "--no-input"]
+
+    subprocess.run(["coverage", "erase"], check=True)
+    print("Starting standard tests", flush=True)
+    result = subprocess.run(command + ["--parallel"] + standard_args)
+    if result.returncode:
+        subprocess.run(command + standard_args, check=True)
+    print("Starting selenium browser tests", flush=True)
+    subprocess.run(suite + ["--tag=selenium_tests", "--no-input"], check=True)
+    subprocess.run(["coverage", "combine"], check=True)
+    subprocess.run(["coverage", "xml"], check=True)
+
+
+def run_focused_tests(arguments):
+    import django
+
+    pattern = compile_test_label_pattern(
+        module_roots=("openwisp_webshell.tests",),
+        allow_subpackages=True,
+    )
+    try:
+        labels = prepare_focused_django_tests(
+            arguments,
+            pattern,
+            (),
+            ("--failfast", "--noinput", "--exclude-tag=selenium_tests"),
+        )
+        os.environ["TESTING"] = "1"
+        os.environ["DJANGO_SETTINGS_MODULE"] = "openwisp2.settings"
+        sys.path.insert(0, "tests")
+        django.setup()
+        validate_test_labels(labels)
+    except InvalidTestArgument as error:
+        print(error, file=sys.stderr)
+        return 2
+    execute_from_command_line(sys.argv)
+    return 0
+
+
+def run_tests(extra_args, settings_module, test_app):
+    """
+    Run Django tests with the specified settings module via manage.py in-process.
+    """
+    args = [
+        "./tests/manage.py",
+        "test",
+        test_app,
+        "--settings",
+        settings_module,
+        "--pythonpath",
+        "tests",
+    ]
+    args.extend(extra_args)
+    execute_from_command_line(args)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 1 or sys.argv[1:] == ["tests/test_runner.py"]:
+        try:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "unittest",
+                    "discover",
+                    "-s",
+                    "tests",
+                    "-p",
+                    "test_runner.py",
+                ],
+                check=True,
+            )
+            if len(sys.argv) == 1:
+                run_full_suite()
+        except subprocess.CalledProcessError as error:
+            if error.returncode < 0:
+                print(
+                    f"{error.cmd!r} failed with signal {-error.returncode}",
+                    file=sys.stderr,
+                )
+                sys.exit(128 - error.returncode)
+            print(error, file=sys.stderr)
+            sys.exit(error.returncode)
+        sys.exit(0)
+    if sys.argv[1] != "--suite":
+        sys.exit(run_focused_tests(sys.argv[1:]))
+
+    allowed_flags = (
+        "--parallel",
+        "--exclude-tag=selenium_tests",
+        "--tag=selenium_tests",
+        "--no-input",
+        "--keepdb",
+        "--failfast",
+    )
+    if any(argument not in allowed_flags for argument in sys.argv[2:]):
+        print("Unsupported test argument", file=sys.stderr)
+        sys.exit(2)
+
+    # Configure Django settings for test execution
+    # (sets Celery to eager mode, configures in-memory channels layer, etc.)
+    os.environ.setdefault("TESTING", "1")
+    run_tests(sys.argv[2:], "openwisp2.settings", "openwisp_webshell")

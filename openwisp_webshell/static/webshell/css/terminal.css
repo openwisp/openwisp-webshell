@@ -1,0 +1,357 @@
+/* Keep the admin heading, session controls, and terminal together on small screens. */
+.webshell-header,
+.webshell-heading,
+.webshell-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.webshell-header {
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+.webshell-heading h1 {
+  margin: 0;
+}
+.webshell-heading h1 span {
+  color: var(--body-quiet-color);
+}
+.webshell-actions > button {
+  padding: 0.4rem 0.8rem;
+  font-size: 13px;
+  line-height: 20px;
+  text-transform: uppercase;
+}
+.webshell-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 1rem;
+  background: var(--darkened-bg);
+  color: var(--body-fg);
+}
+.webshell-state::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--body-quiet-color);
+}
+.webshell-state[data-state="ready"] {
+  background: var(--message-success-bg);
+}
+.webshell-state[data-state="ready"]::before {
+  background: var(--ow-color-success, #498b26);
+}
+.webshell-state[data-state="slow"] {
+  background: var(--message-warning-bg, #fff4d5);
+}
+.webshell-state[data-state="error"] {
+  background: var(--message-error-bg);
+}
+.webshell-state[data-state="error"]::before {
+  background: var(--error-fg);
+}
+.webshell .webshell-action,
+.webshell .webshell-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.webshell #relaunch:disabled {
+  cursor: not-allowed;
+}
+.webshell .webshell-tool {
+  color: var(--body-fg);
+  background: var(--body-bg);
+  border: 1px solid var(--border-color);
+}
+.webshell-tool-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.webshell-icon {
+  display: inline-block;
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  background: currentColor;
+  mask: var(--webshell-icon) no-repeat center / contain;
+  -webkit-mask: var(--webshell-icon) no-repeat center / contain;
+}
+.webshell-icon-search {
+  --webshell-icon: url("../images/icons/search.svg");
+}
+.webshell-icon-settings {
+  --webshell-icon: url("../images/icons/settings.svg");
+}
+.webshell-icon-fullscreen {
+  --webshell-icon: url("../images/icons/fullscreen.svg");
+}
+.webshell-icon-up {
+  --webshell-icon: url("../images/icons/chevron-up.svg");
+}
+.webshell-icon-down {
+  --webshell-icon: url("../images/icons/chevron-down.svg");
+}
+.webshell-icon-close {
+  --webshell-icon: url("../images/icons/close.svg");
+}
+.webshell-icon-terminal {
+  --webshell-icon: url("../images/icons/terminal-placeholder.svg");
+}
+.webshell .webshell-tool:hover,
+.webshell .webshell-tool:focus-visible {
+  color: var(--ow-color-primary, var(--link-fg));
+  border-color: var(--ow-color-primary, var(--border-color));
+  background: var(--ow-color-highlight, var(--darkened-bg));
+}
+.webshell .webshell-tool:active {
+  color: var(--ow-color-primary-dark, var(--link-fg));
+  background: var(--ow-color-highlight, var(--darkened-bg));
+}
+.webshell .webshell-tool:focus-visible {
+  outline: 2px solid var(--ow-color-primary, var(--link-fg));
+  outline-offset: 2px;
+}
+/* Keep status icons close to their text without changing other admin notices. */
+.webshell ul.webshell-status-list #status {
+  padding-left: 32px;
+  /* The icon's visual center sits below the admin font's text center. */
+  background-position: 8px calc(50% - 2px);
+  background-size: 16px 16px;
+}
+/* Admin messages default to success, so neutral states need the admin info icon. */
+.webshell ul.messagelist #status:not(.error):not(.warning) {
+  background-color: var(--darkened-bg);
+  background-image: url("../../ui/openwisp/images/info.svg");
+}
+.webshell ul.messagelist #status[hidden] {
+  display: none;
+}
+/* Anchor the popover to the toolbar so it fits even when the header wraps. */
+.webshell-header > .webshell-actions {
+  position: relative;
+}
+.webshell-popover {
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  box-sizing: border-box;
+  display: grid;
+  gap: 0.5rem;
+  width: min(18rem, 100%);
+  padding: 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--body-bg);
+  box-shadow: 0 2px 8px var(--hairline-color);
+}
+.webshell-settings-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+.webshell #settings-reset {
+  padding: 0;
+  border: 0;
+  color: var(--ow-link-highlighted, var(--ow-color-primary));
+  background: transparent;
+  cursor: pointer;
+}
+.webshell-segments {
+  display: flex;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.webshell-segments legend {
+  margin-bottom: 0.25rem;
+}
+.webshell-segments label {
+  flex: 1;
+  position: relative;
+}
+.webshell-segments input {
+  position: absolute;
+  opacity: 0;
+}
+.webshell-segments span {
+  display: block;
+  padding: 0.35rem 0.2rem;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  text-align: center;
+  cursor: pointer;
+}
+.webshell-segments input:checked + span {
+  color: var(--ow-btn-default-text);
+  background: var(--ow-btn-default-bg);
+}
+.webshell-segments input:focus-visible + span {
+  outline: 2px solid var(--ow-color-primary, var(--link-fg));
+}
+/* The admin button style overrides the browser default for hidden elements. */
+.webshell [hidden] {
+  display: none;
+}
+.webshell-terminal {
+  position: relative;
+  overflow: hidden;
+  border-radius: 4px;
+}
+#search-panel {
+  position: absolute;
+  z-index: 2;
+  top: 0.75rem;
+  right: 0.75rem;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  width: min(23rem, calc(100% - 1.5rem));
+  padding: 0.25rem 0.5rem;
+  color: var(--body-fg);
+  background: var(--body-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  box-shadow: 0 2px 8px var(--hairline-color);
+}
+#search-panel:focus-within {
+  border-color: var(--ow-color-primary, var(--link-fg));
+}
+#search-panel[hidden] {
+  display: none;
+}
+#search-input {
+  /* Prefer a usable width on narrow terminals, but let the input shrink
+     rather than overflow a panel narrower than its basis. Controls wrap. */
+  flex: 1 1 8rem;
+  min-width: 0;
+  padding: 0.25rem;
+  border: 0;
+  background: transparent;
+}
+#search-input:focus {
+  outline: 0;
+  box-shadow: none;
+}
+#search-input::-webkit-search-cancel-button {
+  display: none;
+}
+#search-result {
+  color: var(--body-quiet-color);
+  /* Let long results such as "1 of at least 1000" wrap or shrink instead of
+     pushing the search controls out of a narrow panel. */
+  min-width: 0;
+}
+.webshell #search-panel .webshell-tool {
+  padding: 0.35rem;
+  border-color: transparent;
+  background: transparent;
+}
+.webshell #search-panel .webshell-tool:hover,
+.webshell #search-panel .webshell-tool:focus-visible {
+  background: var(--ow-color-highlight, var(--darkened-bg));
+}
+#terminal {
+  box-sizing: border-box;
+  height: max(32rem, calc(100vh - 10rem));
+  min-width: 0;
+  border-radius: 4px;
+  background: #000;
+}
+/* The fit addon subtracts padding on xterm, not on its parent. */
+#terminal .xterm {
+  box-sizing: border-box;
+  padding: 0.75rem;
+}
+#terminal .xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ow-scrollbar-thumb, #777) var(--ow-scrollbar-track, #f1f1f1);
+}
+.webshell-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  color: #bbb;
+  background: #000;
+  text-align: center;
+  pointer-events: none;
+}
+.webshell-placeholder .webshell-icon {
+  width: 2rem;
+  height: 2rem;
+}
+.webshell-placeholder .ow-loading-spinner {
+  background-color: #bbb;
+}
+#webshell-console[data-scheme="light"] .webshell-placeholder {
+  /* Fixed colors: the admin dark theme redefines --body-quiet-color for
+     dark backgrounds, which would be unreadable on this white background. */
+  color: #666;
+  background: #fff;
+}
+#controls-message:empty {
+  display: none;
+}
+#webshell-console:fullscreen {
+  display: flex;
+  flex-direction: column;
+  background: var(--body-bg);
+}
+#webshell-console:fullscreen .webshell-header {
+  padding: 0.5rem 1rem;
+  margin-bottom: 0;
+}
+#webshell-console:fullscreen #fullscreen-label {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+}
+#webshell-console:fullscreen .webshell-terminal,
+#webshell-console:fullscreen #terminal {
+  border-radius: 0;
+}
+#webshell-console:fullscreen .webshell-terminal {
+  flex: 1;
+  min-height: 0;
+}
+#webshell-console:fullscreen #terminal {
+  height: 100%;
+}
+
+#disconnect-dialog {
+  max-width: min(32rem, 90vw);
+  padding: 1.5rem;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  color: var(--body-fg);
+  background: var(--body-bg);
+}
+#disconnect-title {
+  margin-top: 0;
+}
+#disconnect-dialog::backdrop {
+  background: var(--ow-overlay-60);
+}
+#disconnect-dialog .webshell-actions {
+  justify-content: flex-end;
+}

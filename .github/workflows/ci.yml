@@ -1,0 +1,169 @@
+---
+name: OpenWISP Web Shell CI
+
+on:
+  push:
+    branches:
+      - master
+      - "[0-9]+.[0-9]+"
+  pull_request:
+    branches:
+      - master
+      - "[0-9]+.[0-9]+"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Python==${{ matrix.python-version }} | ${{ matrix.django-version }}
+    runs-on: ubuntu-24.04
+    env:
+      AI_REVIEW_BROWSERS: chrome
+      AI_REVIEW_SERVICES: redis
+      AI_REVIEW_SYSTEM_DEPS: "true"
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version:
+          - "3.11"
+          - "3.12"
+          - "3.13"
+        django-version:
+          - django~=5.2.0
+          - django~=6.0.0
+          - django~=6.1.0
+        exclude:
+          - python-version: "3.11"
+            django-version: django~=6.0.0
+          - python-version: "3.11"
+            django-version: django~=6.1.0
+        include:
+          - python-version: "3.13"
+            django-version: django~=6.1.0
+            review_default: true # Used by on-demand AI reviews
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Identify runner image
+        id: platform
+        run: |
+          {
+            echo "image_os=$ImageOS"
+            echo "image_version=$ImageVersion"
+            echo "node_version=$(node --version)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Get yarn cache directory path
+        id: yarn-cache-dir-path
+        run: echo "dir=$(yarn cache dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare APT cache
+        run: |
+          mkdir -p "$HOME/.cache/apt-ci/staging/partial"
+          printf 'Dir::Cache::archives "%s/";\nBinary::apt::APT::Keep-Downloaded-Packages "true";\n' \
+            "$HOME/.cache/apt-ci/staging" | sudo tee /etc/apt/apt.conf.d/99-openwisp-cache >/dev/null
+
+      - name: Cache APT downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/apt-ci/staging/*.deb
+          key: >-
+            ${{ format('apt-{0}-{1}-{2}-{3}-{4}-{5}', runner.os, runner.arch, steps.platform.outputs.image_os,
+                steps.platform.outputs.image_version, '', hashFiles('install-ci-deps.sh', 'install-dev.sh')) }}
+
+      - name: Cache pip downloads
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: >-
+            ${{ format('{0}-{1}-{2}-pip-{3}-{4}-{5}', runner.os, runner.arch,
+                steps.platform.outputs.image_os, steps.python.outputs.python-version,
+                matrix.django-version, hashFiles('setup.py', 'requirements-test.txt',
+                'requirements.txt', 'install-ci-deps.sh')) }}
+
+      - name: Cache yarn
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.yarn-cache-dir-path.outputs.dir }}
+            node_modules/*
+            !node_modules/.cache
+            !node_modules/.cache/**
+          key: >-
+            ${{ format('{0}-{1}-{2}-yarn-{3}-{4}', runner.os, runner.arch,
+                steps.platform.outputs.image_os, steps.platform.outputs.node_version,
+                hashFiles('yarn.lock', 'package.json', 'install-ci-deps.sh')) }}
+
+      - name: Disable man page auto-update
+        run: |
+          echo 'set man-db/auto-update false' | sudo debconf-communicate >/dev/null
+          sudo dpkg-reconfigure man-db
+
+      - name: Install Dependencies
+        id: deps
+        env:
+          DJANGO_VERSION: ${{ matrix.django-version }}
+        run: ./install-ci-deps.sh
+
+      - name: Start redis
+        if: ${{ !cancelled() && steps.deps.conclusion == 'success' }}
+        run: docker compose up -d redis
+
+      - name: Start disposable SSH device
+        if: ${{ !cancelled() && steps.deps.conclusion == 'success' }}
+        run: docker compose up -d --build --wait ssh-test
+
+      - name: QA checks
+        run: ./run-qa-checks
+
+      - name: Tests
+        if: ${{ !cancelled() && steps.deps.conclusion == 'success' }}
+        run: ./runtests
+        env:
+          SELENIUM_HEADLESS: 1
+          WEBSHELL_SSH_E2E: 1
+
+      - name: Build and check package
+        run: |
+          yarn prepare-assets
+          python -m build
+          twine check dist/*
+          python tests/package/check_package_assets.py
+
+      - name: Upload Coverage
+        if: ${{ success() }}
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+        with:
+          parallel: true
+          format: cobertura
+          flag-name: python-${{ matrix.python-version }}-${{ matrix.django-version }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          fail-on-error: false
+
+  coveralls:
+    name: Finalize Coveralls report
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Coveralls Finished
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+        with:
+          parallel-finished: true
+          fail-on-error: false

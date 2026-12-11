@@ -1,0 +1,18 @@
+# Local development services. The SSH target credentials are not for production.
+services:
+  ssh-test:
+    build:
+      context: .
+      dockerfile: tests/ssh/Dockerfile
+    ports:
+      - "127.0.0.1:${WEBSHELL_SSH_PORT:-2222}:22"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+  redis:
+    image: redis:alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    entrypoint: redis-server --appendonly yes
