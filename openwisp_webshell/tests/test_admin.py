@@ -1,5 +1,6 @@
 """Exercise Web Shell access and actions in the device admin."""
 
+from importlib import import_module, reload
 from unittest.mock import patch
 
 from django.apps import apps
@@ -502,7 +503,72 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         # A test database migration cannot be rerun or reversed in place,
         # so the migration helpers are exercised directly here. The
         # surrounding TestCase transaction rolls the removal back.
+        administrator_group = Group.objects.get(name="Administrator")
+        operator_group = Group.objects.get(name="Operator")
+        provisioned_permission = Permission.objects.get(
+            content_type__app_label=Command._meta.app_label,
+            content_type__model=Command._meta.model_name,
+            codename="open_webshell",
+        )
+        # Start from the unprovisioned state: neither default group
+        # links the permission that the migration created.
+        administrator_group.permissions.remove(provisioned_permission)
+        operator_group.permissions.remove(provisioned_permission)
+        self.assertEqual(
+            administrator_group.permissions.filter(
+                pk=provisioned_permission.pk
+            ).count(),
+            0,
+            "Administrator group should start without the Web Shell permission",
+        )
+        self.assertEqual(
+            operator_group.permissions.filter(pk=provisioned_permission.pk).count(),
+            0,
+            "Operator group should start without the Web Shell permission",
+        )
+
         assign_webshell_permission_to_groups(apps, schema_editor=None)
+        self.assertEqual(
+            administrator_group.permissions.filter(
+                pk=provisioned_permission.pk
+            ).count(),
+            1,
+            "Administrator group should gain the Web Shell permission once",
+        )
+        self.assertEqual(
+            operator_group.permissions.filter(pk=provisioned_permission.pk).count(),
+            1,
+            "Operator group should gain the Web Shell permission once",
+        )
+
+        # A second call must not duplicate the grants.
+        assign_webshell_permission_to_groups(apps, schema_editor=None)
+        self.assertEqual(
+            administrator_group.permissions.filter(
+                pk=provisioned_permission.pk
+            ).count(),
+            1,
+            "Administrator group should still have the permission once",
+        )
+        self.assertEqual(
+            operator_group.permissions.filter(pk=provisioned_permission.pk).count(),
+            1,
+            "Operator group should still have the permission once",
+        )
+
+        remove_webshell_permission_from_groups(apps, schema_editor=None)
+        self.assertEqual(
+            Permission.objects.filter(
+                content_type__app_label=Command._meta.app_label,
+                content_type__model=Command._meta.model_name,
+                codename="open_webshell",
+            ).exists(),
+            False,
+        )
+        remove_webshell_permission_from_groups(apps, schema_editor=None)
+
+        # With the permission row gone, the forward helper must create
+        # it again with the right content type and name, and grant it.
         assign_webshell_permission_to_groups(apps, schema_editor=None)
         permission = Permission.objects.get(
             content_type__app_label=Command._meta.app_label,
@@ -517,26 +583,15 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
                 model=Command._meta.model_name,
             ),
         )
-        administrator_group = Group.objects.get(name="Administrator")
         self.assertEqual(
             administrator_group.permissions.filter(pk=permission.pk).count(),
             1,
-            "Administrator group should have the Web Shell permission once",
+            "Administrator group should gain the recreated permission once",
         )
-        operator_group = Group.objects.get(name="Operator")
         self.assertEqual(
             operator_group.permissions.filter(pk=permission.pk).count(),
             1,
-            "Operator group should have the Web Shell permission once",
-        )
-        remove_webshell_permission_from_groups(apps, schema_editor=None)
-        self.assertEqual(
-            Permission.objects.filter(
-                content_type__app_label=Command._meta.app_label,
-                content_type__model=Command._meta.model_name,
-                codename="open_webshell",
-            ).exists(),
-            False,
+            "Operator group should gain the recreated permission once",
         )
         remove_webshell_permission_from_groups(apps, schema_editor=None)
 
@@ -558,4 +613,27 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         self.assertEqual(
             [node for node in loader.graph.leaf_nodes() if node[0] == "webshell"],
             [migration_key],
+        )
+
+    def test_migration_dependency_uses_first_migration_for_swapped_command(self):
+        migration_module = import_module(
+            "openwisp_webshell.migrations.0001_open_webshell_permission"
+        )
+        # Restore the default dependency for later tests in this process.
+        self.addCleanup(reload, migration_module)
+        with override_settings(CONNECTION_COMMAND_MODEL="sample_connection.Command"):
+            reloaded_module = reload(migration_module)
+            dependencies = reloaded_module.Migration.dependencies
+        # The swapped sample app creates Command in its first migration
+        # and has no 0007_command migration, so the dependency must use
+        # the standard swappable first-migration form.
+        self.assertEqual(
+            ("sample_connection", "__first__") in dependencies,
+            True,
+            "Swapped Command dependency should resolve to the first migration",
+        )
+        self.assertEqual(
+            ("sample_connection", "0007_command") in dependencies,
+            False,
+            "Swapped Command dependency must not pin the default 0007 migration",
         )

@@ -47,7 +47,10 @@ user or through a group. Users who only have the permission to create
 device commands cannot open Web Shell.
 
 To revoke access, remove the **Can open web shell** permission or the
-user's access to the device's organization.
+user's access to the device's organization. Superusers bypass the
+permission check, so for a superuser, first deactivate the account or
+remove superuser status. Then remove the permission or the user's access
+to the device's organization.
 
 .. important::
 

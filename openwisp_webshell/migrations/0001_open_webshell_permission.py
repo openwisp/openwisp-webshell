@@ -9,13 +9,22 @@ from . import (
     remove_webshell_permission_from_groups,
 )
 
+# Pin the migration that creates the Command model in the default
+# connection app so the historical model lookup always resolves there.
+# A swapped Command app has its own migration history and may create
+# the model in its first migration, as the supported sample app does,
+# so use the standard swappable first-migration dependency for it.
+if swapper.is_swapped("connection", "Command"):
+    command_dependency = swapper.dependency("connection", "Command")
+else:
+    command_dependency = swapper.dependency(
+        "connection", "Command", version="0007_command"
+    )
+
 
 class Migration(migrations.Migration):
     dependencies = [
-        # Pin the migration that creates the Command model so the
-        # historical model lookup in the data migration always resolves
-        # in the supported Controller graph.
-        swapper.dependency("connection", "Command", version="0007_command"),
+        command_dependency,
         # Pin the migration that creates the default Operator and
         # Administrator groups, following Controller's own migrations.
         swapper.dependency(
