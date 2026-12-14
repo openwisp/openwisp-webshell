@@ -245,11 +245,13 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         # A revocation notice received before relaying starts has not
         # been acted on yet, because the watcher only starts with the
         # relay. Recheck now so access revoked during setup denies the
-        # session before ready is sent or any input can execute.
-        if not self.authorization_requested.is_set():
-            return
-        self.authorization_requested.clear()
-        await self.check_authorization()
+        # session before ready is sent or any input can execute. Repeat
+        # while a notice is pending: clearing before each check means a
+        # notice arriving during the check sets the event again and
+        # triggers one more recheck, at most one check per notice.
+        while self.authorization_requested.is_set():
+            self.authorization_requested.clear()
+            await self.check_authorization()
 
     async def watch_authorization(self):
         """Recheck access after channel messages and periodically during a session.

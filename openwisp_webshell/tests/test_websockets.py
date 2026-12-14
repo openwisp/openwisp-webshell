@@ -789,6 +789,202 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
 
         async_to_sync(exercise)()
 
+    def test_input_before_ready_is_dropped_and_input_after_ready_is_executed(self):
+        async def exercise():
+            async def read_output(size):
+                await asyncio.Future()
+
+            connection, process = _mock_ssh_session(read_output=read_output)
+            process.stdin.drain = AsyncMock()
+            written = []
+            input_written = asyncio.Event()
+
+            def record_write(data):
+                written.append(data)
+                input_written.set()
+
+            process.stdin.write.side_effect = record_write
+            paused = asyncio.Event()
+            resume = asyncio.Event()
+            real_check_authorization = TerminalConsumer.check_authorization
+            check_count = 0
+
+            async def pausing_check_authorization(consumer):
+                nonlocal check_count
+                check_count += 1
+                await real_check_authorization(consumer)
+                if check_count == 2:
+                    # Pause after the post-PTY recheck, before the
+                    # pre-ready pending check and gate opening.
+                    paused.set()
+                    await resume.wait()
+
+            input_handled = asyncio.Event()
+            real_handle_input = TerminalConsumer._handle_input_msg
+
+            def tracking_handle_input(consumer, message):
+                result = real_handle_input(consumer, message)
+                input_handled.set()
+                return result
+
+            communicator = _terminal_communicator(
+                user=self.user, device_id=self.device.pk
+            )
+            with (
+                patch.object(consumers, "connect_to_device", return_value=connection),
+                patch.object(
+                    TerminalConsumer,
+                    "check_authorization",
+                    pausing_check_authorization,
+                ),
+                patch.object(
+                    TerminalConsumer, "_handle_input_msg", tracking_handle_input
+                ),
+            ):
+                try:
+                    self.assertEqual((await communicator.connect())[0], True)
+                    await asyncio.wait_for(paused.wait(), timeout=3)
+                    await communicator.send_json_to(
+                        {"type": "input", "data": "first\r"}
+                    )
+                    await asyncio.wait_for(input_handled.wait(), timeout=3)
+                    resume.set()
+                    self.assertEqual(
+                        await communicator.receive_json_from(timeout=3),
+                        {"status": "ready"},
+                    )
+                    await communicator.send_json_to(
+                        {"type": "input", "data": "second\r"}
+                    )
+                    try:
+                        await asyncio.wait_for(input_written.wait(), timeout=3)
+                    except TimeoutError:
+                        self.fail(
+                            "Input received after ready must be executed "
+                            "once relaying starts."
+                        )
+                    self.assertEqual(written, [b"second\r"])
+                    process.stdin.write.assert_called_once_with(b"second\r")
+                finally:
+                    resume.set()
+                    with suppress(asyncio.CancelledError):
+                        await communicator.disconnect()
+
+        async_to_sync(exercise)()
+
+    def test_notice_during_relay_start_check_denies_before_input_executes(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        group = manager.groups.get(name="Administrator")
+        permission = group.permissions.get(
+            content_type__app_label="connection",
+            content_type__model="command",
+            codename="open_webshell",
+        )
+
+        async def exercise():
+            async def read_output(size):
+                await asyncio.Future()
+
+            connection, process = _mock_ssh_session(read_output=read_output)
+            process.stdin.drain = AsyncMock()
+            paused = asyncio.Event()
+            resume = asyncio.Event()
+            consumers_seen = []
+            real_check_authorization = TerminalConsumer.check_authorization
+            real_check_pending = TerminalConsumer.check_pending_authorization
+            check_count = 0
+            pending_check_count = 0
+
+            async def pausing_check_authorization(consumer):
+                nonlocal check_count
+                check_count += 1
+                await real_check_authorization(consumer)
+                if check_count == 3:
+                    # The first recheck triggered by the pending notice
+                    # at relay start. Pause it after it passes, then
+                    # let the test revoke access and deliver another
+                    # notice before it returns.
+                    consumers_seen.append(consumer)
+                    paused.set()
+                    await resume.wait()
+
+            async def setting_pending_notice(consumer):
+                nonlocal pending_check_count
+                pending_check_count += 1
+                if pending_check_count == 2:
+                    # Simulate a notice already pending when the
+                    # relay-start pending check begins.
+                    consumer.authorization_requested.set()
+                await real_check_pending(consumer)
+
+            input_handled = asyncio.Event()
+            real_handle_input = TerminalConsumer._handle_input_msg
+
+            def tracking_handle_input(consumer, message):
+                result = real_handle_input(consumer, message)
+                input_handled.set()
+                return result
+
+            communicator = _terminal_communicator(
+                user=manager, device_id=self.device.pk
+            )
+            with (
+                patch.object(consumers, "connect_to_device", return_value=connection),
+                patch.object(
+                    TerminalConsumer,
+                    "check_authorization",
+                    pausing_check_authorization,
+                ),
+                patch.object(
+                    TerminalConsumer,
+                    "check_pending_authorization",
+                    setting_pending_notice,
+                ),
+                patch.object(
+                    TerminalConsumer, "_handle_input_msg", tracking_handle_input
+                ),
+            ):
+                try:
+                    self.assertEqual((await communicator.connect())[0], True)
+                    self.assertEqual(
+                        await communicator.receive_json_from(timeout=3),
+                        {"status": "ready"},
+                    )
+                    await asyncio.wait_for(paused.wait(), timeout=3)
+                    await communicator.send_json_to({"type": "input", "data": "id\r"})
+                    await asyncio.wait_for(input_handled.wait(), timeout=3)
+
+                    def revoke_permission():
+                        group.permissions.remove(permission)
+
+                    await sync_to_async(revoke_permission)()
+                    consumers_seen[0].authorization_requested.set()
+                    resume.set()
+                    try:
+                        status = await communicator.receive_json_from(timeout=3)
+                    except TimeoutError:
+                        self.fail(
+                            "A notice arriving during the relay-start "
+                            "check must deny the terminal before relaying."
+                        )
+                    self.assertEqual(
+                        status,
+                        {"status": "error", "reason": "authorization_revoked"},
+                    )
+                    self.assertEqual(
+                        (await communicator.receive_output())["code"], 4403
+                    )
+                    process.stdin.write.assert_not_called()
+                    connection.close.assert_called_once_with()
+                finally:
+                    resume.set()
+                    with suppress(asyncio.CancelledError):
+                        await communicator.disconnect()
+
+        async_to_sync(exercise)()
+
 
 class TestTerminalProtocol(SimpleTestCase):
     async def _connect(self):
