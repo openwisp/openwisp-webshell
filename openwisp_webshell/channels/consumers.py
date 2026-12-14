@@ -267,10 +267,11 @@ class TerminalConsumer(AsyncWebsocketConsumer):
             await self.check_authorization()
 
     async def relay_authorized(self):
+        # Recheck a revocation notice that arrived after ready was sent
+        # before creating the relay writer. Input received since the
+        # gate opened is only queued at this point, so a denial here
+        # still prevents it from executing.
         await self.check_pending_authorization()
-        # Open the input gate only at relay start, after the pending
-        # recheck above. Input sent earlier is dropped, never queued.
-        self.input_ready = True
         relay = asyncio.create_task(self.relay())
         watcher = asyncio.create_task(self.watch_authorization())
         try:
@@ -309,6 +310,12 @@ class TerminalConsumer(AsyncWebsocketConsumer):
             # Also act on a revocation notice that arrived during the check.
             await self.check_authorization()
             await self.check_pending_authorization()
+            # Open the input gate before sending ready so input the
+            # browser enables after ready is queued, not dropped. This
+            # is safe because queueing is not execution: the relay
+            # writer does not exist until relay_authorized rechecks
+            # pending authorization and starts relaying.
+            self.input_ready = True
             async with asyncio.timeout(self.io_timeout):
                 await self.send(text_data=json.dumps({"status": "ready"}))
             await self.relay_authorized()
@@ -444,11 +451,12 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         if not 0 < len(data) <= self.max_input_chunk_size:
             raise ValueError
         if not self.input_ready:
-            # The browser disables stdin until the terminal is ready, so
-            # input arriving now is early or sent by a non-browser client.
-            # Drop it instead of queueing it for execution when relaying
-            # starts, which could run it after access was revoked during
-            # setup. Input with no process at all is still rejected above.
+            # The gate opens just before ready is sent. Input arriving
+            # earlier is dropped, never queued for execution after setup.
+            # Input queued after the gate opens cannot execute until the
+            # relay writer starts, which happens only after the pending
+            # authorization recheck in relay_authorized passes. Input
+            # with no process at all is still rejected above.
             return
         if not self.input_closed:
             self.input.put_nowait(data)

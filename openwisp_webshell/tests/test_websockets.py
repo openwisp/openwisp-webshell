@@ -718,6 +718,77 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
 
         async_to_sync(exercise)()
 
+    def test_input_received_after_ready_is_executed_once_relay_starts(self):
+        async def exercise():
+            async def read_output(size):
+                await asyncio.Future()
+
+            connection, process = _mock_ssh_session(read_output=read_output)
+            process.stdin.drain = AsyncMock()
+            input_written = asyncio.Event()
+            process.stdin.write.side_effect = lambda data: input_written.set()
+            paused = asyncio.Event()
+            resume = asyncio.Event()
+            real_check_pending = TerminalConsumer.check_pending_authorization
+            pending_check_count = 0
+
+            async def pausing_check_pending(consumer):
+                nonlocal pending_check_count
+                pending_check_count += 1
+                if pending_check_count == 2:
+                    # Pause the relay-start pending check, after ready
+                    # has been sent and before relay tasks are created.
+                    paused.set()
+                    await resume.wait()
+                await real_check_pending(consumer)
+
+            input_handled = asyncio.Event()
+            real_handle_input = TerminalConsumer._handle_input_msg
+
+            def tracking_handle_input(consumer, message):
+                result = real_handle_input(consumer, message)
+                input_handled.set()
+                return result
+
+            communicator = _terminal_communicator(
+                user=self.user, device_id=self.device.pk
+            )
+            with (
+                patch.object(consumers, "connect_to_device", return_value=connection),
+                patch.object(
+                    TerminalConsumer,
+                    "check_pending_authorization",
+                    pausing_check_pending,
+                ),
+                patch.object(
+                    TerminalConsumer, "_handle_input_msg", tracking_handle_input
+                ),
+            ):
+                try:
+                    self.assertEqual((await communicator.connect())[0], True)
+                    self.assertEqual(
+                        await communicator.receive_json_from(timeout=3),
+                        {"status": "ready"},
+                    )
+                    await asyncio.wait_for(paused.wait(), timeout=3)
+                    await communicator.send_json_to({"type": "input", "data": "id\r"})
+                    await asyncio.wait_for(input_handled.wait(), timeout=3)
+                    resume.set()
+                    try:
+                        await asyncio.wait_for(input_written.wait(), timeout=3)
+                    except TimeoutError:
+                        self.fail(
+                            "Input received after ready must be queued "
+                            "and written once relaying starts."
+                        )
+                    process.stdin.write.assert_called_once_with(b"id\r")
+                finally:
+                    resume.set()
+                    with suppress(asyncio.CancelledError):
+                        await communicator.disconnect()
+
+        async_to_sync(exercise)()
+
 
 class TestTerminalProtocol(SimpleTestCase):
     async def _connect(self):
