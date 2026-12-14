@@ -158,6 +158,7 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         self.process = None
         self.closing = False
         self.input_closed = False
+        self.input_ready = False
         self.output_bytes_available = self.max_unacknowledged_output
         self.output_space_changed = asyncio.Event()
         self.input = asyncio.Queue(maxsize=self.input_queue_size)
@@ -240,6 +241,16 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         if not allowed:
             raise PermissionDenied
 
+    async def check_pending_authorization(self):
+        # A revocation notice received before relaying starts has not
+        # been acted on yet, because the watcher only starts with the
+        # relay. Recheck now so access revoked during setup denies the
+        # session before ready is sent or any input can execute.
+        if not self.authorization_requested.is_set():
+            return
+        self.authorization_requested.clear()
+        await self.check_authorization()
+
     async def watch_authorization(self):
         """Recheck access after channel messages and periodically during a session.
 
@@ -256,6 +267,10 @@ class TerminalConsumer(AsyncWebsocketConsumer):
             await self.check_authorization()
 
     async def relay_authorized(self):
+        await self.check_pending_authorization()
+        # Open the input gate only at relay start, after the pending
+        # recheck above. Input sent earlier is dropped, never queued.
+        self.input_ready = True
         relay = asyncio.create_task(self.relay())
         watcher = asyncio.create_task(self.watch_authorization())
         try:
@@ -291,7 +306,9 @@ class TerminalConsumer(AsyncWebsocketConsumer):
                 )
             # Access may have been revoked while the PTY was opening. Recheck
             # before sending ready so a revoked user gets no terminal relay.
+            # Also act on a revocation notice that arrived during the check.
             await self.check_authorization()
+            await self.check_pending_authorization()
             async with asyncio.timeout(self.io_timeout):
                 await self.send(text_data=json.dumps({"status": "ready"}))
             await self.relay_authorized()
@@ -426,6 +443,13 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         data = message["data"].encode()
         if not 0 < len(data) <= self.max_input_chunk_size:
             raise ValueError
+        if not self.input_ready:
+            # The browser disables stdin until the terminal is ready, so
+            # input arriving now is early or sent by a non-browser client.
+            # Drop it instead of queueing it for execution when relaying
+            # starts, which could run it after access was revoked during
+            # setup. Input with no process at all is still rejected above.
+            return
         if not self.input_closed:
             self.input.put_nowait(data)
 

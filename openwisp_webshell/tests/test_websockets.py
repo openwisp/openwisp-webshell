@@ -633,6 +633,91 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
             probe.assert_not_called()
         async_to_sync(assert_socket_rejected_without_ssh_start)(manager)
 
+    def test_input_before_relay_is_not_executed_after_pending_revocation(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        group = manager.groups.get(name="Administrator")
+        permission = group.permissions.get(
+            content_type__app_label="connection",
+            content_type__model="command",
+            codename="open_webshell",
+        )
+
+        async def exercise():
+            async def read_output(size):
+                await asyncio.Future()
+
+            connection, process = _mock_ssh_session(read_output=read_output)
+            paused = asyncio.Event()
+            resume = asyncio.Event()
+            revocation_delivered = asyncio.Event()
+            real_check_authorization = TerminalConsumer.check_authorization
+            check_count = 0
+
+            async def pausing_check_authorization(consumer):
+                nonlocal check_count
+                check_count += 1
+                await real_check_authorization(consumer)
+                if check_count == 2:
+                    # Pause after the post-PTY recheck succeeds, before
+                    # the terminal becomes ready or relaying starts.
+                    paused.set()
+                    await resume.wait()
+
+            real_dispatch = TerminalConsumer.dispatch
+
+            async def tracking_dispatch(consumer, message):
+                if message["type"] == "authorization.changed":
+                    revocation_delivered.set()
+                await real_dispatch(consumer, message)
+
+            communicator = _terminal_communicator(
+                user=manager, device_id=self.device.pk
+            )
+            with (
+                patch.object(consumers, "connect_to_device", return_value=connection),
+                patch.object(
+                    TerminalConsumer,
+                    "check_authorization",
+                    pausing_check_authorization,
+                ),
+                patch.object(TerminalConsumer, "dispatch", tracking_dispatch),
+            ):
+                try:
+                    self.assertEqual((await communicator.connect())[0], True)
+                    await asyncio.wait_for(paused.wait(), timeout=3)
+                    await communicator.send_json_to({"type": "input", "data": "id\r"})
+
+                    def revoke_permission():
+                        group.permissions.remove(permission)
+
+                    await sync_to_async(revoke_permission)()
+                    await asyncio.wait_for(revocation_delivered.wait(), timeout=3)
+                    resume.set()
+                    try:
+                        status = await communicator.receive_json_from(timeout=3)
+                    except TimeoutError:
+                        self.fail(
+                            "Pending revocation must close the terminal "
+                            "before relaying starts."
+                        )
+                    self.assertEqual(
+                        status,
+                        {"status": "error", "reason": "authorization_revoked"},
+                    )
+                    self.assertEqual(
+                        (await communicator.receive_output())["code"], 4403
+                    )
+                    process.stdin.write.assert_not_called()
+                    connection.close.assert_called_once_with()
+                finally:
+                    resume.set()
+                    with suppress(asyncio.CancelledError):
+                        await communicator.disconnect()
+
+        async_to_sync(exercise)()
+
 
 class TestTerminalProtocol(SimpleTestCase):
     async def _connect(self):
