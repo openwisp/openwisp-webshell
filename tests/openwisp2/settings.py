@@ -133,23 +133,6 @@ LANGUAGE_CODE = "en-gb"
 USE_TZ = True
 USE_I18N = False
 STATIC_URL = "/static/"
-# Serve Yarn's files directly in development; release builds stage the same paths.
-STATICFILES_DIRS = [
-    (
-        "webshell/vendor/xterm",
-        os.path.abspath(os.path.join(BASE_DIR, "../../node_modules/@xterm/xterm")),
-    ),
-    (
-        "webshell/vendor/addon-fit",
-        os.path.abspath(os.path.join(BASE_DIR, "../../node_modules/@xterm/addon-fit")),
-    ),
-    (
-        "webshell/vendor/addon-search",
-        os.path.abspath(
-            os.path.join(BASE_DIR, "../../node_modules/@xterm/addon-search")
-        ),
-    ),
-]
 MEDIA_URL = "/media/"
 MEDIA_ROOT = "{0}/media/".format(BASE_DIR)
 

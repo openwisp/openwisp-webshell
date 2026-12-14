@@ -72,8 +72,6 @@ tests/celerybeat*
 .venv/
 .env
 node_modules/
-# Generated only for Python distributions; development uses node_modules directly.
-/openwisp_webshell/static/webshell/vendor/
 *.key
 *.pem
 *.crt

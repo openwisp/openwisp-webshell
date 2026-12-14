@@ -1,46 +1,9 @@
 #!/usr/bin/env python
-"""Package the Django app with the terminal assets prepared by Yarn."""
-
-import json
-from pathlib import Path
+"""Package the Django app with its committed terminal assets."""
 
 from setuptools import find_packages, setup
-from setuptools.command.build_py import build_py
-from setuptools.command.sdist import sdist
-from setuptools.errors import SetupError
 
 from openwisp_webshell import get_version
-
-
-def check_assets():
-    """Allow Node-free sdist builds, but never silently omit terminal assets."""
-    assets = json.loads(Path("package.json").read_text())["staticAssets"]
-    vendor = Path("openwisp_webshell/static/webshell/vendor")
-    for destination, source in assets.items():
-        prepared = vendor / destination
-        installed = Path("node_modules") / source
-        if not prepared.is_file() or (
-            installed.is_file() and prepared.read_bytes() != installed.read_bytes()
-        ):
-            raise SetupError(
-                f"Missing or stale terminal asset: {prepared}. "
-                "Run yarn install --frozen-lockfile and yarn prepare-assets first."
-            )
-
-
-class BuildPy(build_py):
-    def run(self):
-        # Editable installs use staticfiles to read node_modules, not staged copies.
-        if not self.editable_mode:
-            check_assets()
-        super().run()
-
-
-class Sdist(sdist):
-    def run(self):
-        check_assets()
-        super().run()
-
 
 setup(
     name="openwisp-webshell",
@@ -60,7 +23,6 @@ setup(
     keywords=["django", "networking", "openwisp", "webshell"],
     packages=find_packages(exclude=["tests*", "docs*"]),
     include_package_data=True,
-    cmdclass={"build_py": BuildPy, "sdist": Sdist},
     zip_safe=False,
     python_requires=">=3.11",
     install_requires=[

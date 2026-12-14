@@ -34,12 +34,13 @@ devices across all organizations.
 
 .. important::
 
-    Web Shell requires **Custom Command** to be enabled for an organization.
-    Disabling **Custom Command** prevents all users, including superusers,
-    from accessing Web Shell for its devices.
+    Web Shell requires **Custom Command** to be enabled for an
+    organization. Disabling **Custom Command** prevents all users,
+    including superusers, from accessing Web Shell for its devices.
 
-    When **Custom Command** is enabled, Web Shell permits arbitrary commands.
-    This applies even if the organization disables other command types.
+    When **Custom Command** is enabled, Web Shell permits arbitrary
+    commands. This applies even if the organization disables other command
+    types.
 
     Organization-level command restrictions are configured using the
     :ref:`OPENWISP_CONTROLLER_ORGANIZATION_ENABLED_COMMANDS

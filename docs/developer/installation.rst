@@ -19,8 +19,7 @@ Requirements
 - :doc:`OpenWISP Controller (and its dependencies)
   </controller/developer/installation>` >= 1.3.3
 - Redis for the development server and browser tests.
-- Node.js, npm, and Yarn Classic 1.22.22 to prepare terminal assets.
-  Prettier is required by the QA check.
+- Node.js and npm to run Prettier for the QA check.
 
 Install Dependencies
 --------------------
@@ -79,8 +78,6 @@ Install development dependencies:
     pip install -e .
     pip install -r requirements-test.txt
     sudo npm install -g prettier
-    npm install --global yarn@1.22.22
-    yarn install --frozen-lockfile
 
 Install WebDriver for Chromium for your browser version from
 https://chromedriver.chromium.org/home and Extract ``chromedriver`` to one
@@ -147,30 +144,41 @@ The test target listens on port 2222 by default. To use a different port,
 set ``WEBSHELL_SSH_PORT`` to the same value for both commands. Its
 credentials are for this disposable container only.
 
-Build distributions
--------------------
+Updating JavaScript Dependencies
+--------------------------------
 
-Yarn's ``package.json`` and ``yarn.lock`` define the terminal
-dependencies. The ``staticAssets`` mapping lists the browser files and
-licenses included in distributions.
-
-Before building from a checkout, prepare the release assets:
+Dependabot handles routine JavaScript dependency updates. To update a
+dependency manually, install Yarn Classic 1.22.22:
 
 .. code-block:: shell
 
-    yarn install --frozen-lockfile
+    npm install --global yarn@1.22.22
+
+Update the dependency version in ``package.json`` and run:
+
+.. code-block:: shell
+
+    yarn install --ignore-scripts
     yarn prepare-assets
+    yarn check-assets
+
+Commit the updated ``package.json``, ``yarn.lock`` and terminal assets
+together.
+
+Building Distributions
+----------------------
+
+The terminal assets and their licenses are included in both the source
+distribution and wheel. Building or installing the Python package does not
+require Node.js or Yarn.
+
+To build and check distributions from a checkout:
+
+.. code-block:: shell
+
     python -m build
     twine check dist/*
     python tests/package/check_package_assets.py
-
-Asset preparation copies the listed files into
-``openwisp_webshell/static/webshell/vendor/``. The build checks that they
-match the installed dependencies, so run preparation again after updates.
-
-Both distributions include the prepared libraries and licenses. Users can
-install the published package and run Django's ``collectstatic`` without
-Node.js or Yarn.
 
 .. important::
 

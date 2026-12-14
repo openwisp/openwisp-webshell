@@ -3,7 +3,8 @@
   "private": true,
   "packageManager": "yarn@1.22.22",
   "scripts": {
-    "prepare-assets": "node scripts/prepare-assets.cjs"
+    "prepare-assets": "node scripts/prepare-assets.cjs",
+    "check-assets": "node scripts/prepare-assets.cjs --check"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.10.0",

@@ -19,6 +19,45 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  assets:
+    name: Check committed terminal assets
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get Yarn cache directory path
+        id: yarn-cache-dir-path
+        run: echo "dir=$(yarn cache dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Identify runner and JavaScript toolchain
+        id: platform
+        run: |
+          {
+            echo "image_os=$ImageOS"
+            echo "node_version=$(node --version)"
+            echo "yarn_version=$(yarn --version)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache Yarn
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.yarn-cache-dir-path.outputs.dir }}
+            node_modules/*
+            !node_modules/.cache
+            !node_modules/.cache/**
+          key: >-
+            ${{ format('{0}-{1}-{2}-yarn-{3}-{4}-{5}', runner.os, runner.arch,
+                steps.platform.outputs.image_os, steps.platform.outputs.node_version,
+                steps.platform.outputs.yarn_version, hashFiles('yarn.lock', 'package.json')) }}
+
+      - name: Verify checked-in assets
+        run: |
+          yarn install --frozen-lockfile --ignore-scripts
+          yarn check-assets
+
   test:
     name: Python==${{ matrix.python-version }} | ${{ matrix.django-version }}
     runs-on: ubuntu-24.04
@@ -66,12 +105,7 @@ jobs:
           {
             echo "image_os=$ImageOS"
             echo "image_version=$ImageVersion"
-            echo "node_version=$(node --version)"
           } >> "$GITHUB_OUTPUT"
-
-      - name: Get yarn cache directory path
-        id: yarn-cache-dir-path
-        run: echo "dir=$(yarn cache dir)" >> "$GITHUB_OUTPUT"
 
       - name: Prepare APT cache
         run: |
@@ -97,19 +131,6 @@ jobs:
                 steps.platform.outputs.image_os, steps.python.outputs.python-version,
                 matrix.django-version, hashFiles('setup.py', 'requirements-test.txt',
                 'requirements.txt', 'install-ci-deps.sh')) }}
-
-      - name: Cache yarn
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ${{ steps.yarn-cache-dir-path.outputs.dir }}
-            node_modules/*
-            !node_modules/.cache
-            !node_modules/.cache/**
-          key: >-
-            ${{ format('{0}-{1}-{2}-yarn-{3}-{4}', runner.os, runner.arch,
-                steps.platform.outputs.image_os, steps.platform.outputs.node_version,
-                hashFiles('yarn.lock', 'package.json', 'install-ci-deps.sh')) }}
 
       - name: Disable man page auto-update
         run: |
@@ -139,13 +160,6 @@ jobs:
         env:
           SELENIUM_HEADLESS: 1
           WEBSHELL_SSH_E2E: 1
-
-      - name: Build and check package
-        run: |
-          yarn prepare-assets
-          python -m build
-          twine check dist/*
-          python tests/package/check_package_assets.py
 
       - name: Upload Coverage
         if: ${{ success() }}
