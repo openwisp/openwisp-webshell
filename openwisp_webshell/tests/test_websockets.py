@@ -46,7 +46,12 @@ def _mock_ssh_session(*, read_output):
 
 
 def _terminal_communicator(*, user, device_id):
-    communicator = WebsocketCommunicator(TerminalConsumer.as_asgi(), "/")
+    class TestConsumer(TerminalConsumer):
+        # Protocol tests supply a user directly instead of session middleware.
+        async def login_session_valid(self):
+            return True
+
+    communicator = WebsocketCommunicator(TestConsumer.as_asgi(), "/")
     communicator.scope.update(user=user, url_route={"kwargs": {"device_id": device_id}})
     return communicator
 
@@ -351,6 +356,83 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
         self._assert_terminal_revoked(
             self.user, disable_without_signal, authorization_interval=0.05
         )
+
+    def test_password_reset_closes_authenticated_terminal(self):
+        def reset_password():
+            self.user.set_password("new-password")
+            self.user.save(update_fields=["password"])
+
+        self._assert_login_session_revoked(reset_password)
+
+    def test_logout_closes_authenticated_terminal(self):
+        self._assert_login_session_revoked(self.client.logout)
+
+    @override_settings(SESSION_ENGINE="django.contrib.sessions.backends.db")
+    def test_database_session_logout_closes_authenticated_terminal(self):
+        self._assert_login_session_revoked(self.client.logout)
+
+    def test_session_backend_failure_closes_authenticated_terminal(self):
+        with (
+            patch.object(
+                TerminalConsumer, "login_session_valid", new_callable=AsyncMock
+            ) as validate_session,
+            patch.object(consumers.logger, "error") as log_error,
+        ):
+            validate_session.return_value = True
+
+            def fail_session_check():
+                validate_session.side_effect = RuntimeError("sensitive session data")
+
+            self._assert_login_session_revoked(
+                fail_session_check, reason="authorization_unavailable", code=4500
+            )
+            self.assertEqual(
+                log_error.call_args.args, ("Web Shell authorization unavailable",)
+            )
+
+    def _assert_login_session_revoked(
+        self, change, *, reason="authorization_revoked", code=4403
+    ):
+        self.client.force_login(self.user)
+        cookie = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        async def exercise():
+            async def read_output(size):
+                await asyncio.Future()
+
+            connection, process = _mock_ssh_session(read_output=read_output)
+            communicator = WebsocketCommunicator(
+                routing.application,
+                f"/ws/webshell/{self.device.pk}/",
+                headers=[
+                    (b"origin", b"http://127.0.0.1:8001"),
+                    (b"cookie", cookie.OutputString().split(";", 1)[0].encode()),
+                ],
+            )
+            with (
+                patch.object(consumers, "connect_to_device", return_value=connection),
+                patch.object(TerminalConsumer, "authorization_interval", 0.05),
+            ):
+                try:
+                    self.assertEqual((await communicator.connect())[0], True)
+                    self.assertEqual(
+                        await communicator.receive_json_from(), {"status": "ready"}
+                    )
+                    await sync_to_async(change)()
+                    self.assertEqual(
+                        await communicator.receive_json_from(timeout=3),
+                        {"status": "error", "reason": reason},
+                    )
+                    self.assertEqual(
+                        (await communicator.receive_output())["code"], code
+                    )
+                    connection.close.assert_called_once_with()
+                    process.stdin.write.assert_not_called()
+                finally:
+                    with suppress(asyncio.CancelledError):
+                        await communicator.disconnect()
+
+        async_to_sync(exercise)()
 
     def _assert_terminal_revoked(self, user, change, authorization_interval=60):
         async def exercise():

@@ -68,8 +68,15 @@ OpenWISP enforces these restrictions throughout the session. The session
 ends if the user loses access to the device or if OpenWISP cannot verify
 their access permissions.
 
-Logging out of OpenWISP or changing the device's SSH credentials does not
-automatically terminate an established session.
+Web Shell rechecks the login session at least every 60 seconds. Logging
+out or changing the account password closes the terminal at the next
+check. If the login session cannot be verified, the terminal also closes.
+Changing the device's SSH credentials does not automatically terminate an
+established session.
+
+Logout revocation requires a server-side session backend. Django's signed
+cookie backend cannot invalidate a previously issued cookie on logout, so
+an established terminal can remain open until the cookie expires.
 
 Session Lifecycle
 +++++++++++++++++

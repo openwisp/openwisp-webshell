@@ -10,12 +10,15 @@ import asyncio
 import json
 import logging
 from contextlib import suppress
+from importlib import import_module
 from uuid import uuid4
 
 import asyncssh
+from channels.auth import get_user
 from channels.db import database_sync_to_async
 from channels.exceptions import StopConsumer
 from channels.generic.websocket import AsyncWebsocketConsumer
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError
@@ -188,6 +191,8 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         try:
             async with asyncio.timeout(self.authorization_timeout):
                 allowed = await authorize(self.scope["user"], self.device_id)
+                if allowed:
+                    allowed = await self.login_session_valid()
         except DatabaseError:
             await self.log_rejection("authorization_database_error", unavailable=True)
             await self.close(code=CLOSE_FAILED)
@@ -211,6 +216,14 @@ class TerminalConsumer(AsyncWebsocketConsumer):
             "webshell_device_id": self.device_id,
         }
         return True
+
+    async def login_session_valid(self):
+        # The session in the WebSocket scope is cached for its lifetime.
+        # Reload it to detect logout and password changes made after connection.
+        session = self.scope["session"]
+        store = import_module(settings.SESSION_ENGINE).SessionStore(session.session_key)
+        user = await get_user({"session": store})
+        return user.is_authenticated and user.pk == self.scope["user"].pk
 
     async def run_authorized(self):
         if not await self.authorize_connection():
@@ -241,7 +254,12 @@ class TerminalConsumer(AsyncWebsocketConsumer):
                     except Exception as error:
                         raise AuthorizationUnavailable from error
                 allowed = await authorize(self.scope["user"], self.device_id)
+                if allowed:
+                    allowed = await self.login_session_valid()
         except (DatabaseError, TimeoutError) as error:
+            raise AuthorizationUnavailable from error
+        except Exception as error:
+            # Session and cache backends can fail without raising DatabaseError.
             raise AuthorizationUnavailable from error
         if not allowed:
             raise PermissionDenied
