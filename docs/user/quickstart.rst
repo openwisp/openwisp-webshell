@@ -55,8 +55,8 @@ directly to a user or through a group.
 
 To open Web Shell from a device page, users must have access to the
 OpenWISP admin. The WebSocket does not require staff status. It checks the
-Web Shell permission and organization access. Users can only open Web
-Shell for devices in the organizations they manage.
+Web Shell permission and organization access. Non-superusers can only open
+Web Shell for devices in the organizations they manage.
 
 Revoking Access
 ~~~~~~~~~~~~~~~
