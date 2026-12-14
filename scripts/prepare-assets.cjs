@@ -4,8 +4,11 @@ const {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
+  rmSync,
 } = require("node:fs");
 const path = require("node:path");
 const { staticAssets } = require("../package.json");
@@ -14,10 +17,30 @@ const vendor = "openwisp_webshell/static/webshell/vendor";
 const check = process.argv.includes("--check");
 let stale = false;
 
-for (const [destination, source] of Object.entries(staticAssets)) {
-  const target = path.join(vendor, destination);
-  const installed = path.join("node_modules", source);
-  if (check) {
+function prepareAssets() {
+  mkdirSync(path.dirname(vendor), { recursive: true });
+  const temporary = mkdtempSync(`${vendor}-`);
+  const staged = path.join(temporary, "vendor");
+  try {
+    mkdirSync(staged);
+    for (const [destination, source] of Object.entries(staticAssets)) {
+      const target = path.join(staged, destination);
+      mkdirSync(path.dirname(target), { recursive: true });
+      copyFileSync(path.join("node_modules", source), target);
+    }
+    // Replace the generated directory only after every copy succeeds. Files
+    // removed from the manifest disappear without risking an incomplete refresh.
+    rmSync(vendor, { recursive: true, force: true });
+    renameSync(staged, vendor);
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+}
+
+function checkAssets() {
+  for (const [destination, source] of Object.entries(staticAssets)) {
+    const target = path.join(vendor, destination);
+    const installed = path.join("node_modules", source);
     if (
       !existsSync(installed) ||
       !existsSync(target) ||
@@ -27,9 +50,6 @@ for (const [destination, source] of Object.entries(staticAssets)) {
       console.error(`Missing or stale asset: ${target}`);
       stale = true;
     }
-  } else {
-    mkdirSync(path.dirname(target), { recursive: true });
-    copyFileSync(installed, target);
   }
 }
 
@@ -59,11 +79,12 @@ function checkExtraFiles(directory) {
 }
 
 if (check) {
+  checkAssets();
   checkExtraFiles(vendor);
   if (stale) {
-    console.error(
-      "Run yarn prepare-assets and remove obsolete files before committing.",
-    );
+    console.error("Run yarn prepare-assets before committing.");
     process.exitCode = 1;
   }
+} else {
+  prepareAssets();
 }

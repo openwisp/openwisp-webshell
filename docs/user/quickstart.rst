@@ -21,16 +21,17 @@ Requirements
 
 .. _webshell_managing_access:
 
-Managing Web Shell Access
--------------------------
+Managing Web Shell Permission
+-----------------------------
 
 OpenWISP allows administrators to control who can access the shell of
-managed devices. Access is restricted based on the user's permissions and
-the organizations they manage.
+managed devices. To use Web Shell, a user needs the **Can open web shell**
+permission. This permission is included in the default
 
-By default, users in the Administrator and Operator groups can access Web
-Shell for devices in the organizations they manage. Superusers can access
-devices across all organizations.
+By default, users in the :doc:`Administrator and Operator groups
+</users/user/basic-concepts>`. can access Web Shell for devices in the
+organizations they manage. Superusers can access devices across all
+organizations.
 
 .. important::
 
@@ -54,9 +55,8 @@ shell** permission in the OpenWISP admin. You can assign this permission
 directly to a user or through a group.
 
 To open Web Shell from a device page, users must have access to the
-OpenWISP admin. The WebSocket does not require staff status. It checks the
-Web Shell permission and organization access. Non-superusers can only open
-Web Shell for devices in the organizations they manage.
+OpenWISP admin. The WebSocket does not require staff status; it checks the
+Web Shell permission and organization access instead.
 
 Revoking Access
 ~~~~~~~~~~~~~~~

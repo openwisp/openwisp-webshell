@@ -103,6 +103,10 @@ class PackageAssetsTest(unittest.TestCase):
         self.assertEqual(missing.exists(), False)
         self.assertEqual(obsolete.read_bytes(), b"obsolete")
 
+        self._run("node", str(script))
+        self.assertEqual(obsolete.exists(), False)
+        self._run("node", str(script), "--check")
+
     def test_refresh_accepts_only_registry_version_updates(self):
         validate = runpy.run_path(str(ROOT / "scripts/refresh-vendor-assets.py"))[
             "dependency_update"
