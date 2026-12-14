@@ -23,15 +23,23 @@ Requirements
 Managing Web Shell Access
 -------------------------
 
-Web Shell access requires the dedicated **Can open web shell** permission.
-This permission is separate from the permission to :doc:`send commands to
-a device </controller/user/shell-commands>`, and it is not controlled by
-the organization's command policy. For example, an organization that
-allows only the predefined reboot command can still allow Web Shell access
-to users who have this permission.
+Managing Web Shell Access
+-------------------------
 
-By default, users in the Administrator and Operator groups have the **Can
-open web shell** permission.
+Web Shell access requires the **Can open web shell** permission.
+
+By default, users in the Administrator and Operator groups have this
+permission.
+
+.. important::
+
+    Web Shell allows users to execute arbitrary commands on a device.
+    Therefore, **Custom Command** must be allowed for the device's
+    organization in the
+    :ref:`OPENWISP_CONTROLLER_ORGANIZATION_ENABLED_COMMANDS
+    <openwisp_controller_organization_enabled_commands>` setting.
+
+    This restriction applies to all users, including superusers.
 
 Users can only access devices in organizations they administer. Superusers
 can access devices across all organizations.

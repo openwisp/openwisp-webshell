@@ -9,12 +9,15 @@ def has_webshell_permission(user, device):
     if not user.is_active:
         return False
     # The dedicated permission is attached to the Command content type,
-    # so the app label follows the swappable Command model. It is separate
-    # from the command permission and from the organization command policy.
+    # so the app label follows the swappable Command model.
     if not user.has_perm(f"{Command._meta.app_label}.open_webshell"):
         return False
     if device.is_deactivated() or not device.organization.is_active:
         return False
     if not (user.is_superuser or user.is_manager(device.organization_id)):
         return False
-    return True
+    # An interactive shell permits arbitrary commands. Even superusers must
+    # respect the organization's custom-command policy, as Controller does.
+    return "custom" in dict(
+        Command.get_org_allowed_commands(organization_id=device.organization_id)
+    )

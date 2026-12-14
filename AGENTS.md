@@ -17,7 +17,7 @@ Core code lives in `openwisp_webshell/`:
 
 - Use `docs/developer/installation.rst` and `docs/developer/index.rst` for local setup, services, and baseline test commands.
 - Use `.github/workflows/ci.yml` for CI-tested dependencies, QA/test commands, env vars, and supported Python/Django versions.
-- Use `pyproject.toml` for package metadata and runtime dependencies.
+- Use `setup.py` for package metadata and runtime dependencies.
 - Use GitHub issue/PR templates when asked to open issues or PRs.
 
 If instructions conflict, repository config and CI workflows win first, official docs next, and this file is supplemental.

@@ -463,7 +463,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         )
         self.assertEqual(response.status_code, 403)
 
-    def test_webshell_permission_allows_terminal_regardless_of_command_policy(self):
+    def test_webshell_permission_requires_organization_custom_command_policy(self):
         manager = self._create_administrator(
             organizations=[self.org], username="dedicated-manager"
         )
@@ -486,18 +486,31 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
             with patch.dict(
                 ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ("reboot",)}
             ):
+                self.assertEqual(has_webshell_permission(manager, self.device), False)
+                self.assertEqual(has_webshell_permission(self.user, self.device), False)
+                self.client.force_login(manager)
+                response = self.client.get(
+                    reverse("admin:config_device_open_terminal", args=[self.device.pk])
+                )
+                self.assertEqual(response.status_code, 403)
+
+        with self.subTest("no commands are allowed"):
+            with patch.dict(ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ()}):
+                self.assertEqual(has_webshell_permission(manager, self.device), False)
+                self.assertEqual(has_webshell_permission(self.user, self.device), False)
+
+        with self.subTest(
+            "custom commands are allowed without command creation permission"
+        ):
+            with patch.dict(
+                ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ("custom",)}
+            ):
                 self.assertEqual(has_webshell_permission(manager, self.device), True)
-                self.assertEqual(has_webshell_permission(self.user, self.device), True)
                 self.client.force_login(manager)
                 response = self.client.get(
                     reverse("admin:config_device_open_terminal", args=[self.device.pk])
                 )
                 self.assertEqual(response.status_code, 200)
-
-        with self.subTest("no commands are allowed"):
-            with patch.dict(ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ()}):
-                self.assertEqual(has_webshell_permission(manager, self.device), True)
-                self.assertEqual(has_webshell_permission(self.user, self.device), True)
 
     def test_migration_helpers_assign_permission_idempotently_and_remove_it(self):
         # A test database migration cannot be rerun or reversed in place,
@@ -637,3 +650,33 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
             False,
             "Swapped Command dependency must not pin the default 0007 migration",
         )
+
+    def test_restricted_organization_hides_buttons_and_rejects_terminal_requests(self):
+        self._add_connection_with_ip()
+        operator = self._create_operator(organizations=[self.org], username="operator")
+        self.client.force_login(operator)
+        with patch.dict(ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ("reboot",)}):
+            response = self.client.get(reverse("admin:config_device_changelist"))
+            self.assertNotContains(response, "webshell-changelist-button")
+            response = self.client.get(
+                reverse("admin:config_device_change", args=[self.device.pk])
+            )
+            self.assertNotContains(response, 'class="webshell-change-action"')
+            url = reverse("admin:config_device_open_terminal", args=[self.device.pk])
+            self.assertEqual(self.client.get(url).status_code, 403)
+            self.assertEqual(self.client.post(url).status_code, 403)
+
+    def test_organization_override_takes_precedence_over_default_command_policy(self):
+        operator = self._create_operator(organizations=[self.org], username="operator")
+        with patch.dict(
+            ORGANIZATION_ENABLED_COMMANDS,
+            {"__all__": ("custom",), str(self.org.pk): ("reboot",)},
+            clear=True,
+        ):
+            self.assertEqual(has_webshell_permission(operator, self.device), False)
+        with patch.dict(
+            ORGANIZATION_ENABLED_COMMANDS,
+            {"__all__": (), str(self.org.pk): ("custom",)},
+            clear=True,
+        ):
+            self.assertEqual(has_webshell_permission(operator, self.device), True)

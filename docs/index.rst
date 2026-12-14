@@ -21,6 +21,7 @@ For a comprehensive overview of features, please refer to the
     ./user/intro.rst
     ./user/user-guide.rst
     ./user/settings.rst
+    ./user/websocket-api.rst
 
 .. toctree::
     :caption: Web Shell Developer Docs

@@ -66,6 +66,8 @@ INSTALLED_APPS = [
     "django.contrib.admin",
     "django.forms",
     "openwisp_webshell",
+    # Keep Web Shell after Django Admin and DeviceAdmin extensions (e.g.
+    # Monitoring), so their registered admin customizations are preserved.
     # other dependencies
     "sortedm2m",
     "reversion",

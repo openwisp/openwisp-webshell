@@ -539,7 +539,7 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
                 )
             probe.assert_not_called()
 
-    def test_webshell_permission_controls_socket_regardless_of_command_policy(self):
+    def test_webshell_permission_and_custom_command_policy_control_socket(self):
         manager = self._create_administrator(
             organizations=[self.org], username="dedicated-manager"
         )
@@ -588,14 +588,34 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
                 ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ("reboot",)}
             ):
                 self.assertEqual(
-                    async_to_sync(authorize)(manager, self.device.pk), True
+                    async_to_sync(authorize)(manager, self.device.pk), False
                 )
                 self.assertEqual(
-                    async_to_sync(authorize)(self.user, self.device.pk), True
+                    async_to_sync(authorize)(self.user, self.device.pk), False
                 )
+                async_to_sync(assert_socket_rejected_without_ssh_start)(manager)
+                with patch.object(
+                    consumers.DeviceConnection, "get_working_connection"
+                ) as probe:
+                    with self.assertRaises(PermissionDenied):
+                        async_to_sync(consumers.get_connection_parameters)(
+                            manager, self.device.pk
+                        )
+                    probe.assert_not_called()
 
         with self.subTest("no commands are allowed"):
             with patch.dict(ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ()}):
+                self.assertEqual(
+                    async_to_sync(authorize)(manager, self.device.pk), False
+                )
+                async_to_sync(assert_socket_rejected_without_ssh_start)(manager)
+
+        with self.subTest(
+            "custom commands are allowed without command creation permission"
+        ):
+            with patch.dict(
+                ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ("custom",)}
+            ):
                 self.assertEqual(
                     async_to_sync(authorize)(manager, self.device.pk), True
                 )
@@ -984,6 +1004,19 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
                         await communicator.disconnect()
 
         async_to_sync(exercise)()
+
+    def test_restricting_command_policy_closes_established_terminal(self):
+        operator = self._create_operator(organizations=[self.org], username="operator")
+
+        def restrict_commands():
+            ORGANIZATION_ENABLED_COMMANDS[str(self.org.pk)] = ("reboot",)
+
+        # Django settings are process configuration, not model state. There is
+        # no model signal for this change, so the periodic recheck must catch it.
+        with patch.dict(ORGANIZATION_ENABLED_COMMANDS, {str(self.org.pk): ("custom",)}):
+            self._assert_terminal_revoked(
+                operator, restrict_commands, authorization_interval=0.05
+            )
 
 
 class TestTerminalProtocol(SimpleTestCase):

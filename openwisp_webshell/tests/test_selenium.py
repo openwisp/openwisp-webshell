@@ -13,7 +13,7 @@ from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
-from selenium.webdriver.support.ui import Select, WebDriverWait
+from selenium.webdriver.support.ui import Select
 
 from openwisp_controller.connection import settings as connection_settings
 from openwisp_controller.connection.models import Credentials, DeviceConnection
@@ -24,19 +24,6 @@ from openwisp_utils.tests import SeleniumTestMixin
 class WebShellSeleniumMixin(CreateConnectionsMixin, SeleniumTestMixin):
     browser = "chrome"
 
-    def login(self, username=None, password=None, driver=None):
-        driver = driver or self.web_driver
-        super().login(username=username, password=password, driver=driver)
-        # With Chrome's eager page load strategy, SeleniumTestMixin.login() can
-        # return while the login POST is still on /admin/login/, letting the
-        # late redirect to /admin/ overwrite the next self.open() navigation.
-        self.wait_until(
-            lambda current_driver: "admin/login" not in current_driver.current_url,
-            timeout=10,
-            driver=driver,
-        )
-        self._wait_until_page_ready(driver=driver, timeout=10)
-
     def _open_shell_window(self, device, timeout=5):
         self.open(reverse("admin:config_device_change", args=[device.pk]))
         original_window = self.web_driver.current_window_handle
@@ -46,13 +33,7 @@ class WebShellSeleniumMixin(CreateConnectionsMixin, SeleniumTestMixin):
             'form[action*="/config/device/"][action$="/webshell/"] button',
             timeout=timeout,
         ).click()
-        WebDriverWait(self.web_driver, timeout).until(EC.number_of_windows_to_be(2))
-        shell_window = next(
-            handle
-            for handle in self.web_driver.window_handles
-            if handle != original_window
-        )
-        self.web_driver.switch_to.window(shell_window)
+        self._switch_to_new_window({original_window}, timeout=timeout)
         self.wait_for_presence(By.CSS_SELECTOR, "#terminal .xterm", timeout=timeout)
 
     def _close_shell(self, original_window):
@@ -62,18 +43,37 @@ class WebShellSeleniumMixin(CreateConnectionsMixin, SeleniumTestMixin):
                 self.web_driver.close()
         self.web_driver.switch_to.window(original_window)
 
-
-@tag("selenium_tests")
-class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
-    def setUp(self):
+    def _create_shell_device(self, **device_fields):
         self._create_admin(username=self.admin_username, password=self.admin_password)
-        self.device = self._create_device(organization=self._get_org(), last_ip=None)
+        device = self._create_device(organization=self._get_org(), **device_fields)
         self._create_device_connection(
-            device=self.device,
+            device=device,
             update_strategy=connection_settings.CONFIG_UPDATE_MAPPING[
                 "netjsonconfig.OpenWrt"
             ],
         )
+        return device
+
+    def _switch_to_new_window(self, original_windows, timeout=5):
+        self.wait_until(EC.new_window_is_opened(original_windows), timeout=timeout)
+        shell_window = next(
+            handle
+            for handle in self.web_driver.window_handles
+            if handle not in original_windows
+        )
+        self.web_driver.switch_to.window(shell_window)
+
+    def _wait_for_connection_state(self, state, timeout=5):
+        self.wait_until(
+            lambda driver: driver.find_element(By.ID, "connection-state").text == state,
+            timeout=timeout,
+        )
+
+
+@tag("selenium_tests")
+class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
+    def setUp(self):
+        self.device = self._create_shell_device(last_ip=None)
         self.login()
         self._open_shell_window(self.device)
         # Let the initial WSGI WebSocket 404 settle so status and button updates
@@ -81,10 +81,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self._wait_for_connection_failure()
 
     def _wait_for_connection_failure(self):
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: driver.find_element(By.ID, "connection-state").text
-            == "Connection failed"
-        )
+        self._wait_for_connection_state("Connection failed")
 
     def _receive_status(self, status, **fields):
         self.web_driver.execute_script(
@@ -157,17 +154,8 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.web_driver.execute_script(
             "window.open(arguments[0], '_blank');", bookmarked_url
         )
-        WebDriverWait(self.web_driver, 5).until(EC.number_of_windows_to_be(3))
-        bookmark_window = next(
-            handle
-            for handle in self.web_driver.window_handles
-            if handle not in open_windows
-        )
-        self.web_driver.switch_to.window(bookmark_window)
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: driver.find_element(By.ID, "connection-state").text
-            == "Not connected"
-        )
+        self._switch_to_new_window(open_windows)
+        self._wait_for_connection_state("Not connected")
         # The admin theme displays object-tool labels in uppercase.
         self.assertEqual(
             self.find_element(By.ID, "relaunch").get_attribute("textContent"),
@@ -175,10 +163,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         )
 
     def test_connection_failure_offers_a_new_session(self):
-        state = self.find_element(By.ID, "connection-state")
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: state.text == "Connection failed"
-        )
+        self._wait_for_connection_failure()
         self.assertEqual(
             self.find_element(By.ID, "relaunch").get_attribute("textContent"), "Retry"
         )
@@ -195,12 +180,14 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.assertEqual(self.find_element(By.ID, "search-result").text, "No matches")
         search.clear()
         search.send_keys("OpenWrt")
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: driver.find_element(By.ID, "search-result").text == "1 of 2"
+        self.wait_until(
+            lambda driver: driver.find_element(By.ID, "search-result").text == "1 of 2",
+            timeout=5,
         )
         self.find_element(By.ID, "search-next").click()
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: driver.find_element(By.ID, "search-result").text == "2 of 2"
+        self.wait_until(
+            lambda driver: driver.find_element(By.ID, "search-result").text == "2 of 2",
+            timeout=5,
         )
         search.send_keys(Keys.ESCAPE)
         self.assertEqual(
@@ -234,19 +221,13 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
     def test_fullscreen_can_be_entered_and_exited(self):
         toggle = self.find_element(By.ID, "fullscreen-toggle")
         toggle.click()
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: driver.execute_script("return !!document.fullscreenElement")
-        )
+        self.wait_for_script("return !!document.fullscreenElement", timeout=5)
         self.find_element(By.CSS_SELECTOR, '#fullscreen-toggle[aria-pressed="true"]')
         self.assertEqual(
             self.find_element(By.ID, "fullscreen-label").is_displayed(), True
         )
         toggle.click()
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: not driver.execute_script(
-                "return !!document.fullscreenElement"
-            )
-        )
+        self.wait_for_script("return !document.fullscreenElement", timeout=5)
         self.find_element(By.CSS_SELECTOR, '#fullscreen-toggle[aria-pressed="false"]')
 
     def test_disconnect_confirmation_can_be_cancelled_or_confirmed(self):
@@ -324,10 +305,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.assertEqual(self.web_driver.switch_to.active_element, disconnect)
 
     def test_slow_connection_remains_cancellable(self):
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: driver.find_element(By.ID, "connection-state").text
-            == "Connection failed"
-        )
+        self._wait_for_connection_failure()
         # The WSGI test server cannot hold a WebSocket open while SSH connects.
         # Capture the slow-connection timer instead of waiting ten seconds.
         self.web_driver.execute_script("""
@@ -371,9 +349,10 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self._receive_output("matchword\r\n" * 1001)
         self.find_element(By.ID, "search-toggle").click()
         self.find_element(By.ID, "search-input").send_keys("matchword")
-        WebDriverWait(self.web_driver, 10).until(
+        self.wait_until(
             lambda driver: "of at least 1000"
-            in driver.find_element(By.ID, "search-result").text
+            in driver.find_element(By.ID, "search-result").text,
+            timeout=10,
         )
 
     def test_search_bar_overlays_the_terminal_without_changing_its_size(self):
@@ -456,10 +435,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.assertLessEqual(panel_bounds["x"] + panel_bounds["width"], viewport_width)
 
     def test_failed_connection_uses_admin_error_notice(self):
-        state = self.find_element(By.ID, "connection-state")
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: state.text == "Connection failed"
-        )
+        self._wait_for_connection_failure()
         status = self.find_element(By.ID, "status")
         self.assertIn("error", status.get_attribute("class").split())
         self.assertIn("Start a new session", status.text)
@@ -484,9 +460,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         default_color = toggle.value_of_css_property("color")
         default_background = toggle.value_of_css_property("background-color")
         toggle.click()
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: driver.execute_script("return !!document.fullscreenElement")
-        )
+        self.wait_for_script("return !!document.fullscreenElement", timeout=5)
         self.find_element(By.CSS_SELECTOR, '#fullscreen-toggle[aria-pressed="true"]')
         ActionChains(self.web_driver).move_to_element(
             self.find_element(By.CSS_SELECTOR, ".webshell-heading h1")
@@ -497,11 +471,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             toggle.value_of_css_property("background-color"), default_background
         )
         self.web_driver.execute_script("return document.exitFullscreen()")
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: not driver.execute_script(
-                "return !!document.fullscreenElement"
-            )
-        )
+        self.wait_for_script("return !document.fullscreenElement", timeout=5)
 
     def test_open_search_button_is_not_highlighted_after_clicking_outside(self):
         toggle = self.find_element(By.ID, "search-toggle")
@@ -745,8 +715,9 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             "not-allowed",
         )
         self.assertEqual(self.find_element(By.ID, "search-toggle").is_enabled(), True)
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: not driver.find_elements(By.CSS_SELECTOR, ".xterm-cursor")
+        self.wait_until(
+            lambda driver: not driver.find_elements(By.CSS_SELECTOR, ".xterm-cursor"),
+            timeout=5,
         )
         self.assertEqual(
             self.web_driver.execute_script("""
@@ -770,8 +741,9 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         )
         self.find_element(By.ID, "search-toggle").click()
         self.find_element(By.ID, "search-input").send_keys("device output")
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: driver.find_element(By.ID, "search-result").text == "1 of 1"
+        self.wait_until(
+            lambda driver: driver.find_element(By.ID, "search-result").text == "1 of 1",
+            timeout=5,
         )
         self.find_element(By.ID, "settings-toggle").click()
         self.find_element(By.CSS_SELECTOR, '#font-size label:has([value="18"])').click()
@@ -780,9 +752,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             18,
         )
         self.find_element(By.ID, "fullscreen-toggle").click()
-        WebDriverWait(self.web_driver, 5).until(
-            lambda driver: driver.execute_script("return !!document.fullscreenElement")
-        )
+        self.wait_for_script("return !!document.fullscreenElement", timeout=5)
 
 
 @tag("selenium_tests", "ssh_e2e")
@@ -825,24 +795,18 @@ class TestWebShellEndToEnd(WebShellSeleniumMixin, ChannelsLiveServerTestCase):
         )
         self.login()
         self._open_shell_window(device, timeout=20)
-        wait = WebDriverWait(self.web_driver, 20)
-        wait.until(
-            lambda driver: driver.find_element(By.ID, "connection-state").text
-            == "Connected"
-        )
+        self._wait_for_connection_state("Connected", timeout=20)
         terminal_input = self.web_driver.find_element(
             By.CSS_SELECTOR, ".xterm-helper-textarea"
         )
         terminal_input.send_keys("printf '\\127EBSHELL_E2E_OK\\n'", Keys.ENTER)
-        wait.until(
+        self.wait_until(
             lambda driver: "WEBSHELL_E2E_OK"
-            in driver.find_element(By.CSS_SELECTOR, ".xterm-screen").text
+            in driver.find_element(By.CSS_SELECTOR, ".xterm-screen").text,
+            timeout=20,
         )
         terminal_input.send_keys("exit", Keys.ENTER)
-        wait.until(
-            lambda driver: driver.find_element(By.ID, "connection-state").text
-            == "Session ended"
-        )
+        self._wait_for_connection_state("Session ended", timeout=20)
         self.assertEqual(
             self.find_element(By.ID, "placeholder-message").text,
             "Session disconnected. Start a new session to reconnect.",
@@ -858,16 +822,7 @@ class TestDeviceChangelistWebShellButton(
     retry_max = 0
 
     def setUp(self):
-        self._create_admin(username=self.admin_username, password=self.admin_password)
-        self.device = self._create_device(
-            organization=self._get_org(), management_ip="192.0.2.1"
-        )
-        self._create_device_connection(
-            device=self.device,
-            update_strategy=connection_settings.CONFIG_UPDATE_MAPPING[
-                "netjsonconfig.OpenWrt"
-            ],
-        )
+        self.device = self._create_shell_device(management_ip="192.0.2.1")
         self.login()
 
     def test_clicking_button_starts_shell_in_new_tab(self):
@@ -930,13 +885,7 @@ class TestDeviceChangelistWebShellButton(
             submit_form.get_attribute("action"),
             f"{self.live_server_url}{terminal_url}",
         )
-        WebDriverWait(self.web_driver, 5).until(EC.number_of_windows_to_be(2))
-        shell_window = next(
-            handle
-            for handle in self.web_driver.window_handles
-            if handle != original_window
-        )
-        self.web_driver.switch_to.window(shell_window)
+        self._switch_to_new_window({original_window})
         self.wait_for_presence(By.ID, "status", timeout=5)
         console = self.find_element(By.ID, "webshell-console")
         self.assertEqual(console.get_attribute("data-autostart"), "true")
