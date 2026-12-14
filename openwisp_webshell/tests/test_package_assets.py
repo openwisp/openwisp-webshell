@@ -148,3 +148,49 @@ class PackageAssetsTest(unittest.TestCase):
         terminal.with_name("obsolete.js").write_bytes(b"unexpected")
         with self.assertRaisesRegex(SystemExit, "Unexpected artifact entry"):
             request(self.root, *target)
+
+    def test_archive_checker_rejects_stale_extra_and_invalid_distribution_counts(self):
+        self._copy_source()
+        wheel = self._build()
+        original_wheel = wheel.read_bytes()
+        shutil.copyfile(ROOT / "package.json", self.root / "package.json")
+
+        def assert_rejected(message):
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "tests/package/check_package_assets.py")],
+                cwd=self.root,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+
+        with self.subTest("stale wheel bytes"):
+            stale_wheel = wheel.with_name("stale.whl")
+            with ZipFile(wheel) as original, ZipFile(stale_wheel, "w") as replacement:
+                for info in original.infolist():
+                    contents = original.read(info)
+                    if info.filename == TERMINAL.as_posix():
+                        contents = b"stale"
+                    replacement.writestr(info, contents)
+            stale_wheel.replace(wheel)
+            assert_rejected("has stale")
+
+        with self.subTest("obsolete wheel file"):
+            wheel.write_bytes(original_wheel)
+            with ZipFile(wheel, "a") as archive:
+                archive.writestr((VENDOR / "obsolete.js").as_posix(), b"obsolete")
+            assert_rejected("vendor files differ from package.json")
+
+        with self.subTest("duplicate wheels"):
+            wheel.write_bytes(original_wheel)
+            duplicate = wheel.with_name("duplicate.whl")
+            duplicate.write_bytes(original_wheel)
+            try:
+                assert_rejected("Expected exactly one *.whl in dist/, found 2")
+            finally:
+                duplicate.unlink()
+
+        with self.subTest("missing wheel"):
+            wheel.unlink()
+            assert_rejected("Expected exactly one *.whl in dist/, found 0")

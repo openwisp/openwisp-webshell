@@ -53,8 +53,10 @@ To grant Web Shell access to other users, assign them the **Can open web
 shell** permission in the OpenWISP admin. You can assign this permission
 directly to a user or through a group.
 
-Users must have access to the OpenWISP admin. They can only open Web Shell
-for devices in the organizations they manage.
+To open Web Shell from a device page, users must have access to the
+OpenWISP admin. The WebSocket does not require staff status. It checks the
+Web Shell permission and organization access. Users can only open Web
+Shell for devices in the organizations they manage.
 
 Revoking Access
 ~~~~~~~~~~~~~~~

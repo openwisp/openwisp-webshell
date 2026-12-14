@@ -1940,20 +1940,36 @@ class TestTerminalProtocol(SimpleTestCase):
             real_check_pending = TerminalConsumer.check_pending_authorization
             pending_checks = 0
             repeated_checks = 0
+            deadline = asyncio.timeout(None)
+            check_blocked = asyncio.Event()
 
             async def notify_during_check(consumer):
                 nonlocal repeated_checks
                 repeated_checks += 1
-                await asyncio.sleep(0.01)
                 consumer.authorization_requested.set()
+                if repeated_checks == 3:
+                    # Expire only after two passing checks, regardless of scheduling.
+                    deadline.reschedule(asyncio.get_running_loop().time())
+                    await check_blocked.wait()
 
             async def check_pending_with_notices(consumer):
                 nonlocal pending_checks
                 pending_checks += 1
                 if pending_checks == (2 if after_ready else 1):
                     consumer.authorization_requested.set()
-                    with patch.object(
-                        TerminalConsumer, "check_authorization", notify_during_check
+                    startup_task = asyncio.current_task()
+                    real_timeout = asyncio.timeout
+
+                    def controlled_timeout(delay):
+                        if asyncio.current_task() is startup_task:
+                            return deadline
+                        return real_timeout(delay)
+
+                    with (
+                        patch.object(
+                            TerminalConsumer, "check_authorization", notify_during_check
+                        ),
+                        patch.object(consumers.asyncio, "timeout", controlled_timeout),
                     ):
                         await real_check_pending(consumer)
                 else:
@@ -1962,7 +1978,6 @@ class TestTerminalProtocol(SimpleTestCase):
             with (
                 patch.object(consumers, "authorize", return_value=True),
                 patch.object(consumers, "connect_to_device", return_value=connection),
-                patch.object(TerminalConsumer, "authorization_timeout", 0.05),
                 patch.object(
                     TerminalConsumer,
                     "check_pending_authorization",
@@ -1993,7 +2008,7 @@ class TestTerminalProtocol(SimpleTestCase):
                     self.assertEqual(
                         (await communicator.receive_output())["code"], 4500
                     )
-                    self.assertGreaterEqual(repeated_checks, 2)
+                    self.assertEqual(repeated_checks, 3)
                     process.stdin.write.assert_not_called()
                     process.stdout.read.assert_not_awaited()
                     connection.close.assert_called_once_with()
