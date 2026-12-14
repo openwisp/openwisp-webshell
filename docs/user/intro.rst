@@ -2,7 +2,7 @@ Web Shell: Features
 ===================
 
 - :doc:`Interactive SSH terminal directly from the OpenWISP admin
-  <user-guide>`
+  <quickstart>`
 - Access to managed devices without installing additional software on them
 - SSH access without exposing device credentials to users
 - Permission-based access with organization restrictions

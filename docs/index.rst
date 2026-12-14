@@ -19,7 +19,7 @@ For a comprehensive overview of features, please refer to the
     :maxdepth: 1
 
     ./user/intro.rst
-    ./user/user-guide.rst
+    ./user/quickstart.rst
     ./user/settings.rst
     ./user/websocket-api.rst
 
