@@ -20,7 +20,7 @@ Core code lives in `openwisp_webshell/`:
 - Use `setup.py` for package metadata and runtime dependencies.
 - Use GitHub issue/PR templates when asked to open issues or PRs.
 
-If instructions conflict, repository config and CI workflows win first, official docs next, and this file is supplemental.
+If instructions conflict (please let us know!), repository config and CI workflows win first, official docs next, and this file is supplemental.
 
 ## Contributing Guidelines
 
@@ -51,10 +51,10 @@ If instructions conflict, repository config and CI workflows win first, official
 ## Testing and QA
 
 - Prefer method decorators for context managers that apply to the entire test method and would otherwise create unnecessary nesting, unless decorator ordering conflicts or the context manager requires data unavailable when the method is defined.
+- For complex or long tests, add a docstring when a longer test name would improve readability or maintainability.
 - When separate tests cover different cases of the same feature, share almost identical database preparation, and primarily vary in input or expected outcome, group them in one test method with `subTest`. This is especially encouraged, but not limited to, TransactionTestCase tests, where it avoids repeated expensive database setup and teardown. Keep each subtest's setup explicit and independent, and retain separate test methods when cases exercise genuinely distinct behavior. Leave one blank line before each with `self.subTest(...)` statement only when a test method contains multiple such statements. Do not add a blank line for a single `subTest` statement inside a loop.
 - During development, run the focused tests and test suites directly affected by the change instead of routinely running the full test suite. For example, run the relevant `test_admin` tests for admin changes and Selenium tests for JavaScript or browser-facing changes.
 - Use `./runtests <pythonpath>` for focused Django tests and `./runtests` for the full coverage suite. Keep focused labels and flags on an explicit allowlist.
-- Redis is required for tests tagged `redis`; use the existing local Redis service. Run terminal browser tests with `SELENIUM_HEADLESS=1 ./runtests <pythonpath>`.
 - Changes to core logic, model validation, migrations, database schema, tenant isolation, authentication, or shared behavior require all affected package and integration suites.
 - Before pushing a branch or opening a pull request for a behavior-affecting change, verify that the full test suite has passed at least once for the current branch after its latest code, test, dependency, migration, or configuration change. If no successful full-suite result is available, stop, report the missing verification, and do not push or open the pull request. If the full suite cannot run, report the blocker and wait for user direction.
 - Run the full test suite with a 20-minute timeout (`timeout=1200000`).
