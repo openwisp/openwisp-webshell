@@ -1,5 +1,5 @@
-OpenWISP Web Shell
-==================
+Web Shell
+=========
 
 .. seealso::
 

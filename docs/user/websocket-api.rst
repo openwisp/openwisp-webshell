@@ -9,27 +9,32 @@ Overview
 --------
 
 The Web Shell WebSocket API provides interactive SSH access to devices
-managed by OpenWISP. It handles terminal input, terminal output, terminal
-resizing and connection status updates.
+managed by OpenWISP.
 
-OpenWISP selects the SSH destination and credentials. The client cannot
-supply or override them.
+The OpenWISP server establishes an SSH connection to the device. The
+client communicates with the server over a WebSocket connection to send
+terminal input, receive terminal output, resize the terminal and receive
+connection status updates and errors.
+
+OpenWISP selects the SSH destination and credentials from the connections
+configured for the device. The client cannot supply or override them. SSH
+credentials are never exposed to the client.
 
 Authentication and Authorization
 --------------------------------
 
-The WebSocket API requires an authenticated user. Authentication relies on
-the standard Django session cookie sent during the WebSocket handshake.
+The WebSocket API uses the existing OpenWISP login session. Authentication
+relies on the Django session cookie sent during the WebSocket handshake.
 
 API tokens, query-string tokens and SSH credentials are not accepted as
 authentication.
 
-The hostname of the WebSocket request's
-`Origin header <https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin>`_
-must be allowed by Django's
-`ALLOWED_HOSTS <https://docs.djangoproject.com/en/stable/ref/settings/#allowed-hosts>`_
-setting. This validation checks the hostname, not the scheme or port.
-A missing origin is rejected unless ``ALLOWED_HOSTS`` contains ``*``.
+The hostname of the WebSocket request's `Origin header
+<https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin>`_
+must be allowed by Django's `ALLOWED_HOSTS
+<https://docs.djangoproject.com/en/stable/ref/settings/#allowed-hosts>`_
+setting. This validation checks the hostname, not the scheme or port. A
+missing origin is rejected unless ``ALLOWED_HOSTS`` contains ``*``.
 
 Connection Endpoints
 --------------------
@@ -48,29 +53,29 @@ Connection URL:
 Scope
 +++++
 
-An interactive SSH session for a single device.
-
-Each WebSocket connection opens an independent SSH session. Multiple
-sessions can run simultaneously.
+Each WebSocket connection opens an independent SSH session for a single
+device. Multiple sessions can run simultaneously for the same device or
+different devices.
 
 Authorization
 +++++++++++++
 
-Access to the WebSocket endpoint follows the permissions described in
-:ref:`webshell_managing_access`, except that staff status is not required.
+Web Shell access is restricted based on the user's permissions and the
+organizations they manage. The access requirements are described in
+:ref:`webshell_managing_access`.
 
-Authorization is enforced throughout the session. The session is
-terminated if the user loses access or if authorization cannot be
-verified.
+OpenWISP enforces these restrictions throughout the session. The session
+ends if the user loses access to the device or if OpenWISP cannot verify
+their access permissions.
 
-Logging out of OpenWISP or changing the device's SSH credentials
-does not automatically terminate an established session.
+Logging out of OpenWISP or changing the device's SSH credentials does not
+automatically terminate an established session.
 
 Session Lifecycle
 +++++++++++++++++
 
-1. The server accepts the WebSocket connection and starts establishing the
-   SSH connection.
+1. The server verifies the user's access permissions before accepting the
+   WebSocket connection. It then establishes the SSH connection.
 2. Once the SSH terminal is ready, the server sends a ``ready`` status
    message.
 3. The client sends terminal input and resize messages. The server streams
@@ -81,9 +86,9 @@ Session Lifecycle
 Reconnecting opens a new SSH session. Previous sessions cannot be resumed.
 Closing a session may interrupt running commands.
 
-There is no idle-session timeout. However, the server terminates sessions
-that cannot process terminal input or output within the specified time
-limits.
+Idle sessions do not expire automatically. However, the server terminates
+sessions when terminal input or output cannot be processed within the
+specified time limits.
 
 Client Messages
 +++++++++++++++
@@ -99,7 +104,7 @@ messages are rejected with close code ``4400``.
 Terminal Input
 ^^^^^^^^^^^^^^
 
-Sends keyboard input to the SSH terminal.
+Carries terminal input from the client to the SSH session.
 
 .. code-block:: json
 
@@ -128,7 +133,7 @@ message does not confirm that the command has been executed.
 Terminal Resize
 ^^^^^^^^^^^^^^^
 
-Updates the dimensions of the SSH terminal.
+Updates the number of rows and columns of the SSH terminal.
 
 .. code-block:: json
 
@@ -154,9 +159,8 @@ effect.
 Output Acknowledgment
 ^^^^^^^^^^^^^^^^^^^^^
 
-Notifies the server that terminal output has been processed by the client.
-Acknowledgments allow the server to control the rate at which it streams
-terminal output.
+Confirms that the client has processed terminal output. The server uses
+these acknowledgments to determine when it can send more output.
 
 .. code-block:: json
 
@@ -171,8 +175,7 @@ of newly processed output bytes.
 An acknowledgment may cover one or more binary messages. The same bytes
 cannot be acknowledged more than once.
 
-The acknowledged byte count must not exceed the amount of output sent by
-the server that has not yet been acknowledged.
+The byte count must not exceed the amount of unacknowledged output.
 
 The :ref:`webshell_websocket_terminal_output` section explains how the
 server uses acknowledgments to manage terminal output.
@@ -180,7 +183,7 @@ server uses acknowledgments to manage terminal output.
 Disconnect
 ^^^^^^^^^^
 
-Requests termination of the SSH session.
+Requests the end of the SSH session.
 
 .. code-block:: json
 
@@ -214,9 +217,9 @@ Each binary message contains up to 16,384 bytes. The output may contain
 terminal escape sequences used for formatting, cursor movement and other
 terminal operations. UTF-8 characters may span multiple binary messages.
 
-The server limits the amount of unacknowledged output to prevent excessive
-memory usage when the client cannot process output as quickly as the
-device produces it.
+A device may produce output faster than the client can process it. The
+server limits the amount of unacknowledged output to prevent excessive
+memory usage.
 
 Up to 65,536 bytes of terminal output can remain unacknowledged. When this
 limit is reached, the server pauses reading output from the SSH connection

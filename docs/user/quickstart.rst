@@ -1,8 +1,9 @@
-Web Shell: User Guide
-=====================
+Quick Start Guide
+=================
 
-Web Shell allows authorized users to access the shell of managed devices
-directly from the OpenWISP admin.
+This guide explains how to access the shell of a managed device from the
+OpenWISP admin, manage user access to Web Shell and troubleshoot common
+connection issues.
 
 .. contents:: **Table of contents**:
     :depth: 2
@@ -23,42 +24,46 @@ Requirements
 Managing Web Shell Access
 -------------------------
 
-Managing Web Shell Access
--------------------------
+OpenWISP allows administrators to control who can access the shell of
+managed devices. Access is restricted based on the user's permissions and
+the organizations they manage.
 
-Web Shell access requires the **Can open web shell** permission.
-
-By default, users in the Administrator and Operator groups have this
-permission.
+By default, users in the Administrator and Operator groups can access Web
+Shell for devices in the organizations they manage. Superusers can access
+devices across all organizations.
 
 .. important::
 
-    Web Shell allows users to execute arbitrary commands on a device.
-    Therefore, **Custom Command** must be allowed for the device's
-    organization in the
+    Web Shell respects the command restrictions configured for each
+    organization. Disabling **Custom Command** for an organization
+    prevents all users, including superusers, from accessing Web Shell for
+    its devices.
+
+    This prevents users from bypassing the organization's command
+    restrictions through an interactive shell.
+
+    Organization-level command restrictions are configured using the
     :ref:`OPENWISP_CONTROLLER_ORGANIZATION_ENABLED_COMMANDS
     <openwisp_controller_organization_enabled_commands>` setting.
 
-    This restriction applies to all users, including superusers.
-
-Users can only access devices in organizations they administer. Superusers
-can access devices across all organizations.
-
-Opening the terminal page in the Django admin also requires staff status,
-because Django admin only allows staff users to access its pages. This is
-an admin page requirement only. Web Shell does not add a separate
-staff-status rule to the WebSocket connection.
+Granting Access
+~~~~~~~~~~~~~~~
 
 To grant Web Shell access to other users, assign them the **Can open web
-shell** permission in the OpenWISP admin. You can assign it directly to a
-user or through a group. Users who only have the permission to create
-device commands cannot open Web Shell.
+shell** permission in the OpenWISP admin. You can assign this permission
+directly to a user or through a group.
 
-To revoke access, remove the **Can open web shell** permission or the
-user's access to the device's organization. Superusers bypass the
-permission check, so for a superuser, first deactivate the account or
-remove superuser status. Then remove the permission or the user's access
-to the device's organization.
+Users must have access to the OpenWISP admin. They can only open Web Shell
+for devices in the organizations they manage.
+
+Revoking Access
+~~~~~~~~~~~~~~~
+
+To revoke Web Shell access, remove the **Can open web shell** permission
+or the user's access to the device's organization.
+
+To revoke access for a superuser, deactivate their account or remove their
+superuser status and any permissions that grant Web Shell access.
 
 .. important::
 
