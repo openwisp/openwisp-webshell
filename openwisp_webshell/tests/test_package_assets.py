@@ -82,6 +82,37 @@ class PackageAssetsTest(unittest.TestCase):
         self._run("node", str(script))
         self._run("node", str(script), "--check")
 
+        original_assets = {
+            destination: (self.root / VENDOR / destination).read_bytes()
+            for destination in assets
+        }
+        first_destination, first_source = next(iter(assets.items()))
+        first_dependency = self.root / "node_modules" / first_source
+        updated_bytes = b"updated terminal library"
+        first_dependency.write_bytes(updated_bytes)
+        last_dependency = self.root / "node_modules" / list(assets.values())[-1]
+        dependency_bytes = last_dependency.read_bytes()
+        last_dependency.unlink()
+        result = subprocess.run(
+            ["node", str(script)],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(last_dependency.name), result.stderr)
+        for destination, original_bytes in original_assets.items():
+            self.assertEqual(
+                (self.root / VENDOR / destination).read_bytes(), original_bytes
+            )
+        self.assertEqual(list((self.root / VENDOR.parent).glob("vendor-*")), [])
+        last_dependency.write_bytes(dependency_bytes)
+        self._run("node", str(script))
+        self.assertEqual(
+            (self.root / VENDOR / first_destination).read_bytes(), updated_bytes
+        )
+        self._run("node", str(script), "--check")
+
         terminal = self.root / TERMINAL
         terminal.write_bytes(b"stale")
         missing = self.root / VENDOR / "xterm/css/xterm.css"

@@ -26,12 +26,10 @@ Managing Web Shell Permission
 
 OpenWISP allows administrators to control who can access the shell of
 managed devices. To use Web Shell, a user needs the **Can open web shell**
-permission. This permission is included in the default
-
-By default, users in the :doc:`Administrator and Operator groups
-</users/user/basic-concepts>`. can access Web Shell for devices in the
-organizations they manage. Superusers can access devices across all
-organizations.
+permission. This permission is included in the default :doc:`Administrator
+and Operator groups </users/user/basic-concepts>`. Users in these groups
+can access Web Shell for devices in the organizations they manage.
+Superusers can access devices across all organizations.
 
 .. important::
 
