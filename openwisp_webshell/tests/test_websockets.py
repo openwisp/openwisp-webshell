@@ -962,6 +962,7 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
                     "check_pending_authorization",
                     setting_pending_notice,
                 ),
+                patch.object(consumers.logger, "warning") as warning,
                 patch.object(
                     TerminalConsumer, "_handle_input_msg", tracking_handle_input
                 ),
@@ -998,6 +999,15 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
                     )
                     process.stdin.write.assert_not_called()
                     connection.close.assert_called_once_with()
+                    warning.assert_called_once()
+                    self.assertEqual(
+                        warning.call_args.args, ("Web Shell access revoked",)
+                    )
+                    context = warning.call_args.kwargs["extra"]
+                    self.assertEqual(context["webshell_user_id"], manager.pk)
+                    self.assertEqual(context["webshell_device_id"], self.device.pk)
+                    session_id = context["webshell_session_id"]
+                    self.assertEqual(str(UUID(session_id)), session_id)
                 finally:
                     resume.set()
                     with suppress(asyncio.CancelledError):
@@ -1514,6 +1524,11 @@ class TestTerminalProtocol(SimpleTestCase):
         with self.subTest("authorization timeout"):
             await check_failure(stalled_authorization, "authorization_timeout")
 
+        with self.subTest("authorization backend failure"):
+            await check_failure(
+                RuntimeError("sensitive-password"), "authorization_unavailable"
+            )
+
     async def test_denied_authorization_logs_safe_reason_without_device_lookup(self):
         user = Mock(pk=321)
         with (
@@ -1915,3 +1930,85 @@ class TestTerminalProtocol(SimpleTestCase):
                 self.assertEqual(warning.call_args.args, ("Web Shell access revoked",))
             finally:
                 await communicator.disconnect()
+
+    async def test_continuous_notices_bound_pending_authorization_at_startup(self):
+        async def check_boundary(*, after_ready):
+            async def read_output(size):
+                await asyncio.Future()
+
+            connection, process = _mock_ssh_session(read_output=read_output)
+            real_check_pending = TerminalConsumer.check_pending_authorization
+            pending_checks = 0
+            repeated_checks = 0
+
+            async def notify_during_check(consumer):
+                nonlocal repeated_checks
+                repeated_checks += 1
+                await asyncio.sleep(0.01)
+                consumer.authorization_requested.set()
+
+            async def check_pending_with_notices(consumer):
+                nonlocal pending_checks
+                pending_checks += 1
+                if pending_checks == (2 if after_ready else 1):
+                    consumer.authorization_requested.set()
+                    with patch.object(
+                        TerminalConsumer, "check_authorization", notify_during_check
+                    ):
+                        await real_check_pending(consumer)
+                else:
+                    await real_check_pending(consumer)
+
+            with (
+                patch.object(consumers, "authorize", return_value=True),
+                patch.object(consumers, "connect_to_device", return_value=connection),
+                patch.object(TerminalConsumer, "authorization_timeout", 0.05),
+                patch.object(
+                    TerminalConsumer,
+                    "check_pending_authorization",
+                    check_pending_with_notices,
+                ),
+                patch.object(consumers.logger, "error") as error,
+                patch.object(consumers.logger, "warning") as warning,
+            ):
+                communicator = await self._connect()
+                try:
+                    if after_ready:
+                        self.assertEqual(
+                            await communicator.receive_json_from(), {"status": "ready"}
+                        )
+                        await communicator.send_json_to(
+                            {"type": "input", "data": "id\r"}
+                        )
+                    try:
+                        status = await communicator.receive_json_from()
+                    except TimeoutError:
+                        self.fail(
+                            "Continuous passing rechecks must not postpone startup indefinitely."
+                        )
+                    self.assertEqual(
+                        status,
+                        {"status": "error", "reason": "authorization_unavailable"},
+                    )
+                    self.assertEqual(
+                        (await communicator.receive_output())["code"], 4500
+                    )
+                    self.assertGreaterEqual(repeated_checks, 2)
+                    process.stdin.write.assert_not_called()
+                    process.stdout.read.assert_not_awaited()
+                    connection.close.assert_called_once_with()
+                    connection.wait_closed.assert_awaited_once_with()
+                    error.assert_called_once()
+                    self.assertEqual(
+                        error.call_args.args, ("Web Shell authorization unavailable",)
+                    )
+                    warning.assert_not_called()
+                finally:
+                    with suppress(asyncio.CancelledError):
+                        await communicator.disconnect()
+
+        with self.subTest("before ready"):
+            await check_boundary(after_ready=False)
+
+        with self.subTest("after ready before relay"):
+            await check_boundary(after_ready=True)

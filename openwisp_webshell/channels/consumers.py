@@ -196,6 +196,11 @@ class TerminalConsumer(AsyncWebsocketConsumer):
             await self.log_rejection("authorization_timeout", unavailable=True)
             await self.close(code=CLOSE_FAILED)
             return False
+        except Exception:
+            # Cache and other backend failures must also terminate the handshake.
+            await self.log_rejection("authorization_unavailable", unavailable=True)
+            await self.close(code=CLOSE_FAILED)
+            return False
         if not allowed:
             await self.log_rejection("authorization_denied")
             await self.close(code=CLOSE_ACCESS_DENIED)
@@ -249,9 +254,14 @@ class TerminalConsumer(AsyncWebsocketConsumer):
         # while a notice is pending: clearing before each check means a
         # notice arriving during the check sets the event again and
         # triggers one more recheck, at most one check per notice.
-        while self.authorization_requested.is_set():
-            self.authorization_requested.clear()
-            await self.check_authorization()
+        try:
+            # Repeated benign notices must not postpone relay startup indefinitely.
+            async with asyncio.timeout(self.authorization_timeout):
+                while self.authorization_requested.is_set():
+                    self.authorization_requested.clear()
+                    await self.check_authorization()
+        except TimeoutError as error:
+            raise AuthorizationUnavailable from error
 
     async def watch_authorization(self):
         """Recheck access after channel messages and periodically during a session.
