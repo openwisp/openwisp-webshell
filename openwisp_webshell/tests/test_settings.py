@@ -116,7 +116,7 @@ class TestEnablement(CreateConnectionsMixin, TestCase):
         self.assertEqual(has_webshell_permission(self.user, self.device), False)
 
     def test_unconfigured_app_does_not_register_authorization_receivers(self):
-        config = apps.get_app_config("webshell")
+        config = apps.get_app_config(OrganizationWebshellSettings._meta.app_label)
         with (
             patch.object(app_settings, "CONFIGURED", False),
             patch(

@@ -762,13 +762,14 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         )
 
     def test_settings_migration_grants_existing_groups_independently(self):
+        settings_model = load_model("webshell", "OrganizationWebshellSettings")
         administrator = Group.objects.get(name="Administrator")
         operator = Group.objects.get(name="Operator")
         administrator.permissions.clear()
         operator.delete()
         assign_settings_permissions_to_groups(apps, schema_editor=None)
         permissions = administrator.permissions.filter(
-            content_type__app_label="webshell",
+            content_type__app_label=settings_model._meta.app_label,
             content_type__model="organizationwebshellsettings",
         ).values_list("codename", flat=True)
         self.assertEqual(
@@ -783,7 +784,7 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         operator = Group.objects.create(name="Operator")
         assign_settings_permissions_to_groups(apps, schema_editor=None)
         permissions = operator.permissions.filter(
-            content_type__app_label="webshell",
+            content_type__app_label=settings_model._meta.app_label,
             content_type__model="organizationwebshellsettings",
         ).values_list("codename", flat=True)
         self.assertEqual(set(permissions), {"view_organizationwebshellsettings"})

@@ -127,8 +127,15 @@ Run tests with (make sure you have the :ref:`selenium dependencies
 
     ./runtests
 
-This runs the standard tests with coverage, then the browser tests. The
-browser-to-SSH test requires an additional opt-in, as described below.
+``./runtests`` runs the standard tests with coverage, the browser tests,
+and the sample app tests for extensibility. The browser-to-SSH test
+requires an additional opt-in, as described below.
+
+To run only the sample app tests:
+
+.. code-block:: shell
+
+    SAMPLE_APP=1 ./runtests --suite --exclude-tag=selenium_tests --no-input
 
 To run a focused Django test, pass its dotted module, class, or method
 path to ``./runtests``:
@@ -136,6 +143,12 @@ path to ``./runtests``:
 .. code-block:: shell
 
     ./runtests openwisp_webshell.tests.test_websockets.TestTerminalProtocol --exclude-tag=selenium_tests
+
+Run sample app tests separately because they use different models:
+
+.. code-block:: shell
+
+    SAMPLE_APP=1 ./runtests openwisp2.sample_webshell.tests.TestEnablement --exclude-tag=selenium_tests
 
 The browser-to-SSH end-to-end test is disabled by default. To run it,
 start the disposable, loopback-only SSH container with Docker Compose and

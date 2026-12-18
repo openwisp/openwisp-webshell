@@ -11,6 +11,26 @@ def _get_swapped_model(apps, app_name, model_name):
     return apps.get_model(app_label, model)
 
 
+def create_settings(apps, schema_editor):
+    organization = apps.get_model(
+        swapper.get_model_name("openwisp_users", "Organization")
+    )
+    settings = apps.get_model(
+        swapper.get_model_name("webshell", "OrganizationWebshellSettings")
+    )
+    alias = schema_editor.connection.alias
+    existing = settings.objects.using(alias).values_list("organization_id", flat=True)
+    organizations = organization.objects.using(alias).exclude(pk__in=existing)
+    batch = []
+    for organization_id in organizations.values_list("pk", flat=True).iterator():
+        batch.append(settings(organization_id=organization_id, enabled=None))
+        if len(batch) == 500:
+            settings.objects.using(alias).bulk_create(batch)
+            batch.clear()
+    if batch:
+        settings.objects.using(alias).bulk_create(batch)
+
+
 def _get_or_create_webshell_permission(apps):
     Command = _get_swapped_model(apps, "connection", "Command")
     ContentType = apps.get_model("contenttypes", "ContentType")

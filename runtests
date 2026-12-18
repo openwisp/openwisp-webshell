@@ -17,19 +17,28 @@ from openwisp_utils.test.runner import (
 
 
 def run_full_suite():
-    """Run the CI coverage and browser configurations."""
+    """Run the CI coverage, browser, and sample-app configurations."""
     # Parallel data files allow coverage combine to find each run, including retries.
     command = ["coverage", "run", "--parallel-mode", "./runtests", "--suite"]
     suite = ["./runtests", "--suite"]
     standard_args = ["--exclude-tag=selenium_tests", "--no-input"]
+    default_env = os.environ.copy()
+    default_env.pop("SAMPLE_APP", None)
+    sample_env = {**default_env, "SAMPLE_APP": "1"}
 
     subprocess.run(["coverage", "erase"], check=True)
     print("Starting standard tests", flush=True)
-    result = subprocess.run(command + ["--parallel"] + standard_args)
+    result = subprocess.run(command + ["--parallel"] + standard_args, env=default_env)
     if result.returncode:
-        subprocess.run(command + standard_args, check=True)
+        subprocess.run(command + standard_args, env=default_env, check=True)
     print("Starting selenium browser tests", flush=True)
-    subprocess.run(suite + ["--tag=selenium_tests", "--no-input"], check=True)
+    subprocess.run(
+        suite + ["--tag=selenium_tests", "--no-input"], env=default_env, check=True
+    )
+    print("Starting tests for extensibility", flush=True)
+    result = subprocess.run(command + ["--parallel"] + standard_args, env=sample_env)
+    if result.returncode:
+        subprocess.run(command + standard_args, env=sample_env, check=True)
     subprocess.run(["coverage", "combine"], check=True)
     subprocess.run(["coverage", "xml"], check=True)
 
@@ -37,15 +46,17 @@ def run_full_suite():
 def run_focused_tests(arguments):
     import django
 
+    sample_modules = ("openwisp2.sample_webshell.tests",)
     pattern = compile_test_label_pattern(
         module_roots=("openwisp_webshell.tests",),
+        exact_modules=sample_modules,
         allow_subpackages=True,
     )
     try:
         labels = prepare_focused_django_tests(
             arguments,
             pattern,
-            (),
+            sample_modules,
             ("--failfast", "--noinput", "--exclude-tag=selenium_tests"),
         )
         os.environ["TESTING"] = "1"
@@ -123,4 +134,5 @@ if __name__ == "__main__":
     # Configure Django settings for test execution
     # (sets Celery to eager mode, configures in-memory channels layer, etc.)
     os.environ.setdefault("TESTING", "1")
-    run_tests(sys.argv[2:], "openwisp2.settings", "openwisp_webshell")
+    test_app = "openwisp2" if os.environ.get("SAMPLE_APP") else "openwisp_webshell"
+    run_tests(sys.argv[2:], "openwisp2.settings", test_app)

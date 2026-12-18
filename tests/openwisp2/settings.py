@@ -245,6 +245,14 @@ if not TESTING and SHELL:
 
 TEST_RUNNER = "openwisp_utils.tests.TimeLoggingTestRunner"
 
+if os.environ.get("SAMPLE_APP"):
+    webshell_index = INSTALLED_APPS.index("openwisp_webshell")
+    INSTALLED_APPS[webshell_index] = "openwisp2.sample_webshell"
+    EXTENDED_APPS.append("openwisp_webshell")
+    WEBSHELL_ORGANIZATIONWEBSHELLSETTINGS_MODEL = (
+        "sample_webshell.OrganizationWebshellSettings"
+    )
+
 # local settings must be imported before test runner otherwise they'll be ignored
 try:
     from openwisp2.local_settings import *

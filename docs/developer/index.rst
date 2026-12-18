@@ -7,6 +7,7 @@ Developer Docs
     :maxdepth: 2
 
     ./installation.rst
+    ./extending.rst
 
 Other useful resources:
 

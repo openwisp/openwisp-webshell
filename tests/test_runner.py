@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 
 class TestFullSuite(unittest.TestCase):
+    @patch.dict(os.environ, {"SAMPLE_APP": "1"})
     def test_full_suite_runs_all_configurations_and_retries(self):
         runner = runpy.run_path("runtests")
 
@@ -24,7 +25,7 @@ class TestFullSuite(unittest.TestCase):
             run.side_effect = execute
             runner["run_full_suite"]()
         calls = run.call_args_list
-        self.assertEqual(len(calls), 6)
+        self.assertEqual(len(calls), 8)
         self.assertEqual(calls[0].args[0], ["coverage", "erase"])
         self.assertIn("--parallel", calls[1].args[0])
         self.assertIn("--parallel-mode", calls[1].args[0])
@@ -32,8 +33,12 @@ class TestFullSuite(unittest.TestCase):
         self.assertIn("--no-input", calls[1].args[0])
         self.assertIn("--no-input", calls[2].args[0])
         self.assertIn("--tag=selenium_tests", calls[3].args[0])
-        self.assertEqual(calls[4].args[0], ["coverage", "combine"])
-        self.assertEqual(calls[5].args[0], ["coverage", "xml"])
+        self.assertEqual(calls[1].kwargs["env"].get("SAMPLE_APP"), None)
+        self.assertEqual(calls[4].kwargs["env"]["SAMPLE_APP"], "1")
+        self.assertIn("--parallel", calls[4].args[0])
+        self.assertNotIn("--parallel", calls[5].args[0])
+        self.assertEqual(calls[6].args[0], ["coverage", "combine"])
+        self.assertEqual(calls[7].args[0], ["coverage", "xml"])
 
     def test_failed_standard_retry_stops_before_selenium(self):
         runner = runpy.run_path("runtests")
