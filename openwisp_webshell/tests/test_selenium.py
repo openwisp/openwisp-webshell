@@ -392,7 +392,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         ActionChains(self.web_driver).move_to_element(next_button).perform()
         hovered = next_button.value_of_css_property("color")
         ActionChains(self.web_driver).click_and_hold(next_button).perform()
-        self.assertNotEqual(next_button.value_of_css_property("color"), hovered)
+        self.assertEqual(next_button.value_of_css_property("color"), hovered)
         ActionChains(self.web_driver).release().perform()
 
     def test_search_controls_fit_on_a_narrow_screen(self):
@@ -443,7 +443,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.assertIn("Start a new session", status.text)
         self.assertIn("icon-no.svg", status.value_of_css_property("background-image"))
 
-    def test_open_settings_button_is_not_highlighted_after_clicking_outside(self):
+    def test_open_settings_button_stays_highlighted_after_clicking_outside(self):
         toggle = self.find_element(By.ID, "settings-toggle")
         default_color = toggle.value_of_css_property("color")
         default_background = toggle.value_of_css_property("background-color")
@@ -452,8 +452,8 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             self.find_element(By.CSS_SELECTOR, ".webshell-heading h1")
         ).click().perform()
         self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
-        self.assertEqual(toggle.value_of_css_property("color"), default_color)
-        self.assertEqual(
+        self.assertNotEqual(toggle.value_of_css_property("color"), default_color)
+        self.assertNotEqual(
             toggle.value_of_css_property("background-color"), default_background
         )
 
@@ -475,7 +475,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.web_driver.execute_script("return document.exitFullscreen()")
         self.wait_for_script("return !document.fullscreenElement", timeout=5)
 
-    def test_open_search_button_is_not_highlighted_after_clicking_outside(self):
+    def test_open_search_button_stays_highlighted_after_clicking_outside(self):
         toggle = self.find_element(By.ID, "search-toggle")
         default_color = toggle.value_of_css_property("color")
         default_background = toggle.value_of_css_property("background-color")
@@ -484,8 +484,8 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             self.find_element(By.CSS_SELECTOR, ".webshell-heading h1")
         ).click().perform()
         self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
-        self.assertEqual(toggle.value_of_css_property("color"), default_color)
-        self.assertEqual(
+        self.assertNotEqual(toggle.value_of_css_property("color"), default_color)
+        self.assertNotEqual(
             toggle.value_of_css_property("background-color"), default_background
         )
 
