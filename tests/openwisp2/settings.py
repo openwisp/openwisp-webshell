@@ -6,6 +6,9 @@ from celery.schedules import crontab
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEBUG = True
 TESTING = os.environ.get("TESTING", False) or sys.argv[1:2] == ["test"]
+if TESTING:
+    # Existing terminal tests exercise access after a deployment opts in.
+    OPENWISP_WEBSHELL_ENABLED = True
 SELENIUM_HEADLESS = True if os.environ.get("SELENIUM_HEADLESS", False) else False
 SHELL = "shell" in sys.argv or "shell_plus" in sys.argv
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379").rstrip("/")

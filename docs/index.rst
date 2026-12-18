@@ -21,6 +21,7 @@ For a comprehensive overview of features, please refer to the
     ./user/intro.rst
     ./user/quickstart.rst
     ./user/settings.rst
+    ./user/rest-api.rst
     ./user/websocket-api.rst
 
 .. toctree::

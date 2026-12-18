@@ -3,6 +3,39 @@ Settings
 
 .. include:: /partials/settings-note.rst
 
+.. _webshell_configured:
+
+``OPENWISP_WEBSHELL_CONFIGURED``
+--------------------------------
+
+============ ========
+**type**:    ``bool``
+**default**: ``True``
+============ ========
+
+Controls whether Web Shell is available in this deployment. Set it to
+``False`` to disable Web Shell for the entire project. The terminal HTTP
+and WebSocket routes are not registered when this setting is ``False``.
+
+.. _webshell_enabled:
+
+``OPENWISP_WEBSHELL_ENABLED``
+-----------------------------
+
+============ =========
+**type**:    ``bool``
+**default**: ``False``
+============ =========
+
+Web Shell can be enabled or disabled separately for each organization.
+This setting controls whether it is enabled for organizations that use the
+project default. By default, Web Shell is disabled, so an organization
+administrator must enable it before users can open a session.
+
+Set this to ``True`` to enable Web Shell by default for all organizations,
+while allowing individual organizations to be disabled. This requires
+:ref:`OPENWISP_WEBSHELL_CONFIGURED <webshell_configured>` to be ``True``.
+
 .. _webshell_known_hosts_file:
 
 ``OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE``

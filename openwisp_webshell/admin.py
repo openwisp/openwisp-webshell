@@ -11,10 +11,32 @@ from django.utils.translation import gettext_lazy as _
 from django.views.decorators.http import require_http_methods
 from swapper import load_model
 
+from openwisp_webshell import settings as app_settings
 from openwisp_webshell.permissions import has_webshell_permission
 
 Device = load_model("config", "Device")
 DeviceConnection = load_model("connection", "DeviceConnection")
+Organization = load_model("openwisp_users", "Organization")
+OrganizationWebshellSettings = load_model("webshell", "OrganizationWebshellSettings")
+
+
+class WebshellSettingsInline(admin.StackedInline):
+    model = OrganizationWebshellSettings
+    extra = 0
+    max_num = 1
+
+    def get_extra(self, request, obj=None, **kwargs):
+        if (
+            obj
+            and not OrganizationWebshellSettings.objects.filter(
+                organization=obj
+            ).exists()
+        ):
+            return 1
+        return 0
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 class WebshellDeviceAdminMixin:
@@ -68,18 +90,26 @@ class WebshellDeviceAdminMixin:
 
     def get_queryset(self, request):
         # Match Controller's SSH candidates without probing each device on page load.
-        return (
-            super()
-            .get_queryset(request)
-            .annotate(
-                webshell_has_connection=Exists(
-                    DeviceConnection.objects.filter(
-                        device_id=OuterRef("pk"),
-                        enabled=True,
-                        credentials__connector=(
-                            "openwisp_controller.connection.connectors.ssh.Ssh"
-                        ),
-                    )
+        queryset = super().get_queryset(request)
+        list_related = self.get_list_select_related(request)
+        # Selecting organization settings disables Django's automatic changelist
+        # selection, so retain the registered admin's related objects as well.
+        if list_related is True:
+            list_related = [
+                field.name
+                for field in self.model._meta.concrete_fields
+                if field.is_relation and not field.null
+            ]
+        if list_related:
+            queryset = queryset.select_related(*list_related)
+        return queryset.select_related("organization__webshell_settings").annotate(
+            webshell_has_connection=Exists(
+                DeviceConnection.objects.filter(
+                    device_id=OuterRef("pk"),
+                    enabled=True,
+                    credentials__connector=(
+                        "openwisp_controller.connection.connectors.ssh.Ssh"
+                    ),
                 )
             )
         )
@@ -121,7 +151,7 @@ def register_device_admin():
     This subclasses the admin registered after autodiscovery, so integrations such
     as openwisp-monitoring keep their list columns and other admin settings.
     """
-    if not admin.site.is_registered(Device):
+    if not app_settings.CONFIGURED or not admin.site.is_registered(Device):
         return
 
     base_device_admin = admin.site._registry[Device].__class__
@@ -153,3 +183,14 @@ def register_device_admin():
 
     admin.site.unregister(Device)
     admin.site.register(Device, DeviceAdmin)
+
+
+def register_organization_inline():
+    if not app_settings.CONFIGURED or not admin.site.is_registered(Organization):
+        return
+    organization_admin = admin.site._registry[Organization]
+    if WebshellSettingsInline not in organization_admin.inlines:
+        organization_admin.inlines = (
+            *organization_admin.inlines,
+            WebshellSettingsInline,
+        )

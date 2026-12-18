@@ -15,6 +15,7 @@ urlpatterns = [
     path("", include("openwisp_controller.urls")),
     path("api/v1/", include((get_api_urls(), "users"), namespace="users")),
     path("api/v1/", include("openwisp_utils.api.urls")),
+    path("", include("openwisp_webshell.urls")),
 ]
 urlpatterns += staticfiles_urlpatterns()
 urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

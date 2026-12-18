@@ -500,6 +500,21 @@ class TestWebSocketAuthorization(CreateConnectionsMixin, TransactionTestCase):
         )
         self._assert_terminal_revoked(manager, org_user.delete)
 
+    def test_disabling_webshell_for_organization_closes_terminal(self):
+        settings_model = load_model("webshell", "OrganizationWebshellSettings")
+
+        def disable_webshell():
+            org_settings = settings_model.objects.get(organization=self.org)
+            org_settings.enabled = False
+            org_settings.save(update_fields=["enabled"])
+
+        self._assert_terminal_revoked(self.user, disable_webshell)
+
+    def test_organization_webshell_disabled_rejects_socket(self):
+        settings_model = load_model("webshell", "OrganizationWebshellSettings")
+        settings_model.objects.filter(organization=self.org).update(enabled=False)
+        self.assertEqual(async_to_sync(authorize)(self.user, self.device.pk), False)
+
     def test_transferring_device_closes_previous_managers_terminal(self):
         manager = self._create_administrator(
             organizations=[self.org], username="manager"

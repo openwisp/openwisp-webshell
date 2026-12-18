@@ -2,10 +2,20 @@
 
 from swapper import load_model
 
+from . import settings as app_settings
+
 Command = load_model("connection", "Command")
+OrganizationWebshellSettings = load_model("webshell", "OrganizationWebshellSettings")
 
 
 def has_webshell_permission(user, device):
+    if not app_settings.CONFIGURED:
+        return False
+    org_settings = getattr(device.organization, "webshell_settings", None)
+    if org_settings is None:
+        org_settings = OrganizationWebshellSettings(organization=device.organization)
+    if not org_settings.enabled:
+        return False
     if not user.is_active:
         return False
     # The dedicated permission is attached to the Command content type,

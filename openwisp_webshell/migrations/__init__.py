@@ -2,6 +2,8 @@
 
 import swapper
 
+from openwisp_controller.migrations import create_default_permissions
+
 
 def _get_swapped_model(apps, app_name, model_name):
     model_path = swapper.get_model_name(app_name, model_name)
@@ -59,3 +61,25 @@ def remove_webshell_permission_from_groups(apps, schema_editor):
             continue
         group.permissions.remove(permission)
     permission.delete()
+
+
+def assign_settings_permissions_to_groups(apps, schema_editor):
+    create_default_permissions(apps, schema_editor)
+    model = _get_swapped_model(apps, "webshell", "OrganizationWebshellSettings")
+    Group = _get_swapped_model(apps, "openwisp_users", "Group")
+    Permission = apps.get_model("auth", "Permission")
+    for group_name, operations in (
+        ("Administrator", ("add", "change", "view")),
+        ("Operator", ("view",)),
+    ):
+        try:
+            group = Group.objects.get(name=group_name)
+        except Group.DoesNotExist:
+            continue
+        for operation in operations:
+            permission = Permission.objects.get(
+                content_type__app_label=model._meta.app_label,
+                content_type__model=model._meta.model_name,
+                codename=f"{operation}_{model._meta.model_name}",
+            )
+            group.permissions.add(permission)

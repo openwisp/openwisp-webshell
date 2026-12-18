@@ -55,7 +55,9 @@ def authorize(user, device_id):
     try:
         # A long-lived scope retains Django's user fields and permission caches.
         user = User.objects.get(pk=user.pk)
-        device = Device.objects.select_related("organization").get(pk=device_id)
+        device = Device.objects.select_related("organization__webshell_settings").get(
+            pk=device_id
+        )
         return has_webshell_permission(user, device)
     except (User.DoesNotExist, Device.DoesNotExist):
         return False
@@ -73,7 +75,9 @@ def get_connection_parameters(user, device_id):
         raise PermissionDenied from error
     if not user.is_active:
         raise PermissionDenied
-    device = Device.objects.select_related("organization").get(pk=device_id)
+    device = Device.objects.select_related("organization__webshell_settings").get(
+        pk=device_id
+    )
     if not has_webshell_permission(user, device):
         raise PermissionDenied
     connection = DeviceConnection.get_working_connection(device)

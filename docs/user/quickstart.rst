@@ -13,6 +13,7 @@ Requirements
 ------------
 
 - The device and its organization must be active.
+- Web Shell must be enabled for the organization.
 - The device must have an :doc:`enabled SSH connection with valid
   credentials </controller/user/push-operations>`.
 - The device must be reachable from the OpenWISP server.
@@ -40,6 +41,12 @@ Superusers can access devices across all organizations.
     When **Custom Command** is enabled, Web Shell permits arbitrary
     commands. This applies even if the organization disables other command
     types.
+
+    Web Shell is opt-in and disabled for organizations by default. An
+    organization administrator can enable it in the **Web Shell settings**
+    section of an organization's admin page. Disabling it terminates
+    active sessions for that organization. See :ref:`webshell_enabled` and
+    :ref:`webshell_configured` for deployment-wide settings.
 
     Organization-level command restrictions are configured using the
     :ref:`OPENWISP_CONTROLLER_ORGANIZATION_ENABLED_COMMANDS

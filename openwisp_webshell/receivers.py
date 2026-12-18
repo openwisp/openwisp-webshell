@@ -11,6 +11,8 @@ from swapper import load_model
 
 User = get_user_model()
 Device = load_model("config", "Device")
+Organization = load_model("openwisp_users", "Organization")
+OrganizationWebshellSettings = load_model("webshell", "OrganizationWebshellSettings")
 AUTHORIZATION_GROUP = "webshell.authorization"
 # A stalled broker must not hang the transaction commit callback that
 # registered this send. The deadline bounds only this notification.
@@ -60,6 +62,13 @@ def permissions_changed(action, using, **kwargs):
         schedule_authorization_recheck(AUTHORIZATION_GROUP, using)
 
 
+def create_organization_settings(sender, instance, created, raw, using, **kwargs):
+    if created and not raw:
+        OrganizationWebshellSettings.objects.using(using).get_or_create(
+            organization_id=instance.pk
+        )
+
+
 def register_authorization_receivers():
     """Schedule rechecks after account, device, organization or permission changes.
 
@@ -68,9 +77,10 @@ def register_authorization_receivers():
     models = (
         User,
         Device,
-        load_model("openwisp_users", "Organization"),
+        Organization,
         load_model("openwisp_users", "OrganizationUser"),
         load_model("openwisp_users", "OrganizationOwner"),
+        OrganizationWebshellSettings,
     )
     for model in models:
         for signal, name in ((post_save, "saved"), (post_delete, "deleted")):

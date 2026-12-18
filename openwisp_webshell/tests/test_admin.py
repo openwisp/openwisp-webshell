@@ -9,7 +9,6 @@ from django.contrib import admin
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
-from django.db.migrations.loader import MigrationLoader
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -18,8 +17,14 @@ from swapper import load_model
 from openwisp_controller.connection import settings as connection_settings
 from openwisp_controller.connection.commands import ORGANIZATION_ENABLED_COMMANDS
 from openwisp_controller.connection.tests.utils import CreateConnectionsMixin
-from openwisp_webshell.admin import WebshellDeviceAdminMixin, register_device_admin
+from openwisp_webshell import settings as app_settings
+from openwisp_webshell.admin import (
+    WebshellDeviceAdminMixin,
+    WebshellSettingsInline,
+    register_device_admin,
+)
 from openwisp_webshell.migrations import (
+    assign_settings_permissions_to_groups,
     assign_webshell_permission_to_groups,
     remove_webshell_permission_from_groups,
 )
@@ -239,6 +244,21 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         )
         self.assertNotContains(response, "Open Web Shell")
 
+    def test_webshell_disabled_for_organization_hides_controls_and_denies_http(self):
+        settings_model = load_model("webshell", "OrganizationWebshellSettings")
+        settings_model.objects.filter(organization=self.org).update(enabled=False)
+        self._add_connection_with_ip()
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("admin:config_device_changelist"))
+        self.assertNotContains(response, "webshell-changelist-button")
+        response = self.client.get(
+            reverse("admin:config_device_change", args=[self.device.pk])
+        )
+        self.assertNotContains(response, "Open Web Shell")
+        url = reverse("admin:config_device_open_terminal", args=[self.device.pk])
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(url).status_code, 403)
+
     def test_device_changelist_hides_webshell_without_an_ip_address(self):
         self._create_device_connection(
             device=self.device, update_strategy=self.update_strategy
@@ -368,7 +388,11 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         )
         with CaptureQueriesContext(connection) as more_queries:
             more_response = self.client.get(url)
-        self.assertEqual(len(first_queries), len(more_queries))
+        self.assertEqual(
+            len(first_queries),
+            len(more_queries),
+            [query["sql"] for query in more_queries],
+        )
         self.assertContains(first_response, "webshell-changelist-button", count=1)
         self.assertContains(more_response, "webshell-changelist-button", count=2)
 
@@ -608,29 +632,9 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         )
         remove_webshell_permission_from_groups(apps, schema_editor=None)
 
-    def test_migration_graph_orders_permission_after_command_and_default_groups(self):
-        loader = MigrationLoader(connection)
-        migration_key = ("webshell", "0001_open_webshell_permission")
-        self.assertEqual(migration_key in loader.graph.nodes, True)
-        dependencies = loader.graph.nodes[migration_key].dependencies
-        self.assertEqual(
-            (Command._meta.app_label, "0007_command") in dependencies,
-            True,
-            "The permission migration must run after the Command model exists.",
-        )
-        self.assertEqual(
-            ("openwisp_users", "0004_default_groups") in dependencies,
-            True,
-            "The permission migration must run after the default groups exist.",
-        )
-        self.assertEqual(
-            [node for node in loader.graph.leaf_nodes() if node[0] == "webshell"],
-            [migration_key],
-        )
-
     def test_migration_dependency_uses_first_migration_for_swapped_command(self):
         migration_module = import_module(
-            "openwisp_webshell.migrations.0001_open_webshell_permission"
+            "openwisp_webshell.migrations.0002_initial_data"
         )
         # Restore the default dependency for later tests in this process.
         self.addCleanup(reload, migration_module)
@@ -680,3 +684,106 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
             clear=True,
         ):
             self.assertEqual(has_webshell_permission(operator, self.device), True)
+
+    def test_unconfigured_does_not_register_http_route(self):
+        site = admin.AdminSite(name="webshell-disabled")
+        site.register(type(self.device), admin.ModelAdmin)
+        original_admin = site._registry[type(self.device)]
+        with (
+            patch("openwisp_webshell.admin.admin.site", site),
+            patch.object(app_settings, "CONFIGURED", False),
+        ):
+            register_device_admin()
+        self.assertIs(site._registry[type(self.device)], original_admin)
+
+    def test_organization_administrator_can_modify_setting(self):
+        manager = self._create_administrator(
+            organizations=[self.org], username="manager"
+        )
+        url = reverse("admin:openwisp_users_organization_change", args=[self.org.pk])
+        self.client.force_login(self.user)
+        response = self.client.get(url)
+        self.assertContains(response, 'name="webshell_settings-0-enabled"')
+        self.client.force_login(manager)
+        response = self.client.get(url)
+        self.assertContains(response, 'name="webshell_settings-0-enabled"')
+
+    def test_operator_cannot_change_organization_setting(self):
+        operator = self._create_operator(organizations=[self.org], username="operator")
+        url = reverse("admin:openwisp_users_organization_change", args=[self.org.pk])
+        request = RequestFactory().get(url)
+        request.user = operator
+        inline = WebshellSettingsInline(type(self.org), admin.site)
+        self.assertEqual(inline.has_change_permission(request, self.org), False)
+        self.client.force_login(operator)
+        response = self.client.post(url, {"webshell_settings-0-enabled": "False"})
+        self.assertEqual(response.status_code, 403)
+        self.org.webshell_settings.refresh_from_db()
+        self.assertEqual(self.org.webshell_settings.enabled, True)
+
+    def test_administrator_can_create_missing_organization_settings(self):
+        settings_model = load_model("webshell", "OrganizationWebshellSettings")
+        settings_model.objects.filter(organization=self.org).delete()
+        manager = self._create_administrator(
+            organizations=[self.org], username="settings-manager"
+        )
+        self.client.force_login(manager)
+        url = reverse("admin:openwisp_users_organization_change", args=[self.org.pk])
+        response = self.client.get(url)
+        data = {}
+        for field in response.context["adminform"].form:
+            if field.value() is not None:
+                data[field.html_name] = field.value()
+        for inline in response.context["inline_admin_formsets"]:
+            formset = inline.formset
+            for field in formset.management_form:
+                data[field.html_name] = field.value()
+            for form in formset.forms:
+                for field in form:
+                    if field.value() is not None:
+                        data[field.html_name] = field.value()
+        data["webshell_settings-0-enabled"] = "False"
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            settings_model.objects.get(organization=self.org).enabled, False
+        )
+        unmanaged_org = self._create_org(name="Unmanaged", slug="unmanaged-settings")
+        settings_model.objects.filter(organization=unmanaged_org).delete()
+        response = self.client.post(
+            reverse(
+                "admin:openwisp_users_organization_change", args=[unmanaged_org.pk]
+            ),
+            data,
+        )
+        self.assertRedirects(response, reverse("admin:index"))
+        self.assertEqual(
+            settings_model.objects.filter(organization=unmanaged_org).exists(), False
+        )
+
+    def test_settings_migration_grants_existing_groups_independently(self):
+        administrator = Group.objects.get(name="Administrator")
+        operator = Group.objects.get(name="Operator")
+        administrator.permissions.clear()
+        operator.delete()
+        assign_settings_permissions_to_groups(apps, schema_editor=None)
+        permissions = administrator.permissions.filter(
+            content_type__app_label="webshell",
+            content_type__model="organizationwebshellsettings",
+        ).values_list("codename", flat=True)
+        self.assertEqual(
+            set(permissions),
+            {
+                "add_organizationwebshellsettings",
+                "change_organizationwebshellsettings",
+                "view_organizationwebshellsettings",
+            },
+        )
+        administrator.delete()
+        operator = Group.objects.create(name="Operator")
+        assign_settings_permissions_to_groups(apps, schema_editor=None)
+        permissions = operator.permissions.filter(
+            content_type__app_label="webshell",
+            content_type__model="organizationwebshellsettings",
+        ).values_list("codename", flat=True)
+        self.assertEqual(set(permissions), {"view_organizationwebshellsettings"})
