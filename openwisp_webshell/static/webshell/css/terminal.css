@@ -17,10 +17,13 @@
 .webshell-heading h1 span {
   color: var(--body-quiet-color);
 }
-.webshell-actions > button {
+.webshell-actions > button,
+.webshell-actions > .webshell-settings > button {
   padding: 0.4rem 0.8rem;
   font-size: 13px;
   line-height: 20px;
+}
+.webshell-header .webshell-actions > button {
   text-transform: uppercase;
 }
 .webshell-state {
@@ -107,18 +110,12 @@
   --webshell-icon: url("../images/icons/terminal-placeholder.svg");
 }
 .webshell .webshell-tool:hover,
-.webshell .webshell-tool:focus-visible {
+.webshell .webshell-tool:focus-visible,
+.webshell .webshell-tool:active,
+.webshell .webshell-tool[aria-expanded="true"] {
   color: var(--ow-color-primary, var(--link-fg));
   border-color: var(--ow-color-primary, var(--border-color));
-  background: var(--ow-color-highlight, var(--darkened-bg));
-}
-.webshell .webshell-tool:active {
-  color: var(--ow-color-primary-dark, var(--link-fg));
-  background: var(--ow-color-highlight, var(--darkened-bg));
-}
-.webshell .webshell-tool:focus-visible {
-  outline: 2px solid var(--ow-color-primary, var(--link-fg));
-  outline-offset: 2px;
+  background: var(--ow-toggle-btn-hover-bg, var(--darkened-bg));
 }
 /* Keep status icons close to their text without changing other admin notices. */
 .webshell ul.webshell-status-list #status {
@@ -213,13 +210,13 @@
   position: absolute;
   z-index: 2;
   top: 0.75rem;
-  right: 0.75rem;
+  right: 1.5rem;
   box-sizing: border-box;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 0.25rem;
-  width: min(23rem, calc(100% - 1.5rem));
+  width: min(23rem, calc(100% - 2.25rem));
   padding: 0.25rem 0.5rem;
   color: var(--body-fg);
   background: var(--body-bg);
@@ -227,8 +224,9 @@
   border-radius: 4px;
   box-shadow: 0 2px 8px var(--hairline-color);
 }
-#search-panel:focus-within {
-  border-color: var(--ow-color-primary, var(--link-fg));
+/* The magnifier handle makes the centered SVG appear slightly low. */
+#search-panel > .webshell-icon {
+  transform: translateY(-1px);
 }
 #search-panel[hidden] {
   display: none;

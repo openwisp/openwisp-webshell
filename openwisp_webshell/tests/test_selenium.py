@@ -239,6 +239,8 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.assertEqual(dialog.get_attribute("open"), "true")
         confirm = self.find_element(By.ID, "disconnect-confirm")
         self.assertIn("danger-btn", confirm.get_attribute("class").split())
+        self.assertEqual(confirm.text, "Disconnect")
+        self.assertEqual(self.find_element(By.ID, "disconnect-cancel").text, "Cancel")
         self.assertNotEqual(
             confirm.value_of_css_property("background-color"),
             self.find_element(By.ID, "disconnect-cancel").value_of_css_property(
@@ -753,6 +755,43 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         )
         self.find_element(By.ID, "fullscreen-toggle").click()
         self.wait_for_script("return !!document.fullscreenElement", timeout=5)
+
+    def test_search_and_settings_are_exclusive_and_highlight_the_open_panel(self):
+        self._start_controlled_socket()
+        self._receive_status("ready")
+        search_toggle = self.find_element(By.ID, "search-toggle")
+        settings_toggle = self.find_element(By.ID, "settings-toggle")
+        search_color = search_toggle.value_of_css_property("background-color")
+        settings_color = settings_toggle.value_of_css_property("background-color")
+        search_toggle.click()
+        ActionChains(self.web_driver).move_to_element(
+            self.find_element(By.ID, "terminal")
+        ).perform()
+        self.assertEqual(search_toggle.get_attribute("aria-expanded"), "true")
+        self.assertNotEqual(
+            search_toggle.value_of_css_property("background-color"), search_color
+        )
+        settings_toggle.click()
+        ActionChains(self.web_driver).move_to_element(
+            self.find_element(By.ID, "terminal")
+        ).perform()
+        self.assertEqual(search_toggle.get_attribute("aria-expanded"), "false")
+        self.assertEqual(
+            self.web_driver.find_element(By.ID, "search-panel").is_displayed(), False
+        )
+        self.assertEqual(
+            search_toggle.value_of_css_property("background-color"), search_color
+        )
+        self.assertEqual(settings_toggle.get_attribute("aria-expanded"), "true")
+        self.assertNotEqual(
+            settings_toggle.value_of_css_property("background-color"), settings_color
+        )
+        search_toggle.click()
+        self.assertEqual(settings_toggle.get_attribute("aria-expanded"), "false")
+        self.assertEqual(
+            self.web_driver.find_element(By.ID, "settings-panel").is_displayed(), False
+        )
+        self.assertEqual(search_toggle.get_attribute("aria-expanded"), "true")
 
 
 @tag("selenium_tests", "ssh_e2e")

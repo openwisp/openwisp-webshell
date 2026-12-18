@@ -357,6 +357,7 @@ django.jQuery(function ($) {
         closeSearch();
         return;
       }
+      togglePanel($settingsPanel, $settingsToggle, false);
       togglePanel($searchPanel, $searchToggle, true);
       $searchInput.trigger("focus");
     });
@@ -402,6 +403,7 @@ django.jQuery(function ($) {
 
   function initSettings() {
     $settingsToggle.on("click", () => {
+      if ($settingsPanel.prop("hidden") && !$searchPanel.prop("hidden")) closeSearch();
       togglePanel($settingsPanel, $settingsToggle, $settingsPanel.prop("hidden"));
     });
     $fontSize.on("change", () => {
