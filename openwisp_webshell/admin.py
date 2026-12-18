@@ -139,6 +139,7 @@ class WebshellDeviceAdminMixin:
         context = {
             **self.admin_site.each_context(request),
             "device": device,
+            "opts": self.model._meta,
             "autostart": request.method == "POST",
         }
         return render(request, "webshell/terminal.html", context)

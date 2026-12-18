@@ -1,6 +1,7 @@
 """Exercise Web Shell access and actions in the device admin."""
 
 from importlib import import_module, reload
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 from django.apps import apps
@@ -11,7 +12,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import connection
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
-from django.urls import reverse
+from django.urls import include, path, reverse
 from swapper import load_model
 
 from openwisp_controller.connection import settings as connection_settings
@@ -788,3 +789,52 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
             content_type__model="organizationwebshellsettings",
         ).values_list("codename", flat=True)
         self.assertEqual(set(permissions), {"view_organizationwebshellsettings"})
+
+    def test_terminal_breadcrumbs_use_registered_device_model(self):
+        def unused_view(request, **kwargs):
+            pass
+
+        admin_urls = [
+            path("", unused_view, name="index"),
+            path("password/", unused_view, name="password_change"),
+            path("logout/", unused_view, name="logout"),
+            path("devices/", unused_view, name="sample_config_device_changelist"),
+            path(
+                "devices/<uuid:object_id>/",
+                unused_view,
+                name="sample_config_device_change",
+            ),
+        ]
+        urlconf = ModuleType("sample_device_urls")
+        urlconf.urlpatterns = [
+            path("admin/", include((admin_urls, "admin"), namespace="admin"))
+        ]
+        model_admin = SimpleNamespace(
+            get_object=lambda request, device_id: self.device,
+            model=SimpleNamespace(
+                _meta=SimpleNamespace(app_label="sample_config", model_name="device")
+            ),
+            admin_site=SimpleNamespace(each_context=lambda request: {}),
+        )
+        request = RequestFactory().get("/")
+        request.user = self.user
+        with override_settings(ROOT_URLCONF=urlconf):
+            with (
+                patch(
+                    "openwisp_webshell.admin.has_webshell_permission", return_value=True
+                ),
+                patch(
+                    "openwisp_utils.admin_theme.context_processor.build_menu_groups",
+                    return_value=[],
+                ),
+            ):
+                response = WebshellDeviceAdminMixin.open_terminal(
+                    model_admin, request, self.device.pk
+                )
+            self.assertContains(
+                response, reverse("admin:sample_config_device_changelist")
+            )
+            self.assertContains(
+                response,
+                reverse("admin:sample_config_device_change", args=[self.device.pk]),
+            )
