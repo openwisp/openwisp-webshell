@@ -146,3 +146,20 @@ class TestFullSuite(unittest.TestCase):
                         runpy.run_path("runtests", run_name="__main__")
         self.assertEqual(result.exception.code, 1)
         run.assert_called_once()
+
+    def test_failed_sample_retry_stops_before_coverage_report(self):
+        runner = runpy.run_path("runtests")
+
+        def execute(command, **kwargs):
+            if kwargs.get("env", {}).get("SAMPLE_APP"):
+                if kwargs.get("check"):
+                    raise subprocess.CalledProcessError(1, command)
+                return subprocess.CompletedProcess(command, 1)
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch("subprocess.run", side_effect=execute) as run:
+            with patch("builtins.print"):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    runner["run_full_suite"]()
+        self.assertEqual(run.call_count, 5)
+        self.assertEqual(run.call_args_list[-1].kwargs["check"], True)

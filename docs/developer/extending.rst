@@ -86,6 +86,9 @@ Add the following to your ``settings.py``:
 
     EXTENDED_APPS = ["openwisp_webshell"]
 
+If ``EXTENDED_APPS`` already exists, add ``openwisp_webshell`` to the
+existing list instead of replacing it.
+
 4. Add ``openwisp_utils.staticfiles.DependencyFinder``
 ------------------------------------------------------
 

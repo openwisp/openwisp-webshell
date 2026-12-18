@@ -137,3 +137,26 @@ class TestEnablement(CreateConnectionsMixin, TestCase):
         ):
             config.ready()
         register.assert_called_once_with()
+
+    def test_migration_backfills_more_than_one_batch(self):
+        organization_model = load_model("openwisp_users", "Organization")
+        organizations = [
+            organization_model(name=f"Batch {index}", slug=f"batch-{index}")
+            for index in range(501)
+        ]
+        organization_model.objects.bulk_create(organizations)
+        existing_settings = OrganizationWebshellSettings.objects.get(
+            organization=self.organization
+        )
+        existing_settings.enabled = False
+        existing_settings.save(update_fields=["enabled"])
+        migration = import_module("openwisp_webshell.migrations.0002_initial_data")
+        migration.create_settings(apps, SimpleNamespace(connection=connection))
+        self.assertEqual(
+            OrganizationWebshellSettings.objects.filter(
+                organization__in=organizations
+            ).count(),
+            501,
+        )
+        existing_settings.refresh_from_db()
+        self.assertEqual(existing_settings.enabled, False)

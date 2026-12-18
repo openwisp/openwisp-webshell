@@ -36,6 +36,11 @@ Set this to ``True`` to enable Web Shell by default for all organizations,
 while allowing individual organizations to be disabled. This requires
 :ref:`OPENWISP_WEBSHELL_CONFIGURED <webshell_configured>` to be ``True``.
 
+An organization setting equal to the current project default follows that
+default. For example, if the default is ``False``, saving ``False`` for an
+organization does not keep it disabled when the default later changes to
+``True``. Review organization settings when changing the project default.
+
 .. _webshell_known_hosts_file:
 
 ``OPENWISP_WEBSHELL_KNOWN_HOSTS_FILE``
@@ -59,6 +64,9 @@ must be readable by the OpenWISP server. It must contain the host keys
 corresponding to the IP addresses and SSH ports used to connect to
 devices. Always verify host keys through a trusted channel before adding
 them to the file.
+
+Controller first probes the SSH connection to select a working
+destination. This setting does not apply to that earlier probe.
 
 Example:
 
