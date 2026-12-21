@@ -608,16 +608,21 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             self.web_driver.find_elements(By.CSS_SELECTOR, ".webshell-toast"),
             [],
         )
-        # A failed clipboard write shows no toast.
+        # A failed clipboard write tells the user how to copy manually.
         self.web_driver.execute_script("""
             navigator.clipboard.writeText = () =>
                 Promise.reject(new Error("denied"));
+            testTerminal.focus();
             testTerminal.clearSelection();
             testTerminal.select(0, 0, 5);
             """)
-        self.assertEqual(
-            self.web_driver.find_elements(By.CSS_SELECTOR, ".webshell-toast"),
-            [],
+        self.wait_until(
+            lambda driver: (
+                driver.find_elements(By.CSS_SELECTOR, ".webshell-toast")
+                and driver.find_element(By.CSS_SELECTOR, ".webshell-toast").text
+                == "Could not copy. Allow clipboard access or copy manually."
+            ),
+            timeout=5,
         )
         # Without a selection, Ctrl+C still interrupts the session. The
         # helper textarea sits off-screen, so find it without waiting for
@@ -897,6 +902,81 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             False,
         )
         self.assertEqual(search_toggle.get_attribute("aria-expanded"), "true")
+
+    def test_search_refresh_does_not_copy_its_selection(self):
+        self._start_controlled_socket()
+        self._receive_status("ready")
+        self._receive_output("OpenWrt router\r\n")
+        self.web_driver.execute_script("""
+            window.copiedSelections = [];
+            navigator.clipboard.writeText = (text) => {
+                window.copiedSelections.push(text);
+                return Promise.resolve();
+            };
+        """)
+        self.find_element(By.ID, "search-toggle").click()
+        self.find_element(By.ID, "search-input").send_keys("OpenWrt")
+        self.wait_until(
+            lambda driver: driver.find_element(By.ID, "search-result").text == "1 of 1",
+            timeout=5,
+        )
+        self.web_driver.execute_script("""
+            testTerminal.focus();
+            testTerminal.select(0, 0, 3);
+            window.copiedSelections = [];
+        """)
+        self._receive_output("OpenWrt device\r\n")
+        self.wait_until(
+            lambda driver: driver.find_element(By.ID, "search-result").text.endswith(
+                "of 2"
+            ),
+            timeout=5,
+        )
+        self.assertEqual(
+            self.web_driver.execute_script("return testTerminal.getSelection();"),
+            "OpenWrt",
+        )
+        self.assertEqual(
+            self.web_driver.execute_script("return window.copiedSelections;"), []
+        )
+
+    def test_fullscreen_clipboard_fallback_uses_console_and_reports_failure(self):
+        self._start_controlled_socket()
+        self._receive_status("ready")
+        self._receive_output("copy this line")
+        self.find_element(By.ID, "fullscreen-toggle").click()
+        self.wait_for_script("return !!document.fullscreenElement", timeout=5)
+        result = self.web_driver.execute_script("""
+            Object.defineProperty(navigator, "clipboard", {value: undefined});
+            document.execCommand = (command) => {
+                window.fallbackCopy = {
+                    command,
+                    value: document.activeElement.value,
+                    inFullscreen: document.fullscreenElement.contains(document.activeElement)
+                };
+                return true;
+            };
+            testTerminal.focus();
+            testTerminal.select(0, 0, 14);
+            return window.fallbackCopy;
+        """)
+        self.assertEqual(
+            result,
+            {"command": "copy", "value": "copy this line", "inFullscreen": True},
+        )
+        self.assertEqual(
+            self.find_element(By.CSS_SELECTOR, ".webshell-toast").text,
+            "Copied to clipboard",
+        )
+        self.web_driver.execute_script("""
+            document.execCommand = () => false;
+            testTerminal.clearSelection();
+            testTerminal.select(0, 0, 5);
+        """)
+        self.assertEqual(
+            self.find_element(By.CSS_SELECTOR, ".webshell-toast").text,
+            "Could not copy. Allow clipboard access or copy manually.",
+        )
 
 
 @tag("selenium_tests", "ssh_e2e")

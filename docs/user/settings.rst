@@ -36,10 +36,12 @@ Set this to ``True`` to enable Web Shell by default for all organizations,
 while allowing individual organizations to be disabled. This requires
 :ref:`OPENWISP_WEBSHELL_CONFIGURED <webshell_configured>` to be ``True``.
 
-An organization setting equal to the current project default follows that
-default. For example, if the default is ``False``, saving ``False`` for an
-organization does not keep it disabled when the default later changes to
-``True``. Review organization settings when changing the project default.
+An organization setting saved equal to the project default follows later
+changes to that default. For example, if the default is ``False``, saving
+``False`` for an organization does not keep it disabled when the default
+later changes to ``True``. A different value saved as an override remains
+in effect even if the default later matches it. Review organization
+settings when changing the project default.
 
 .. _webshell_known_hosts_file:
 

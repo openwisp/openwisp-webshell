@@ -38,7 +38,7 @@
 {% block content_subtitle %}{% endblock %}
 
 {% block content %}
-<div id="webshell-console" data-scheme="dark" data-autostart="{{ autostart|yesno:'true,false' }}" data-copied="{% translate 'Copied to clipboard' %}">
+<div id="webshell-console" data-scheme="dark" data-autostart="{{ autostart|yesno:'true,false' }}" data-copied="{% translate 'Copied to clipboard' %}" data-copy-failed="{% translate 'Could not copy. Allow clipboard access or copy manually.' %}">
   <div class="webshell-header">
     <div class="webshell-heading">
       <h1>{% translate "Web Shell" %} <span>({{ device.name }})</span></h1>

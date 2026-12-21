@@ -48,6 +48,7 @@ django.jQuery(function ($) {
   let lastSize;
   let hasOutput = false;
   let copiedText = "";
+  let selectingSearch = false;
   let sessionClosed = false;
   let accessRevoked = false;
   let slowTimer;
@@ -182,13 +183,17 @@ django.jQuery(function ($) {
   }
 
   // Attach the toast to the console so it remains visible in fullscreen.
-  function showCopiedToast() {
+  function showCopyToast(success) {
     $(".webshell-toast").remove();
     const $toast = $('<div class="webshell-toast" role="status"></div>');
     const $message = $('<div class="webshell-toast-message"></div>');
-    const $icon = $('<span class="webshell-toast-icon" aria-hidden="true"></span>');
     const $progress = $('<div class="webshell-toast-progress"></div>');
-    $message.append($icon, document.createTextNode($consolePanel.data("copied")));
+    if (success) {
+      $message.append('<span class="webshell-toast-icon" aria-hidden="true"></span>');
+    }
+    $message.append(
+      document.createTextNode($consolePanel.data(success ? "copied" : "copyFailed")),
+    );
     $toast.append($message, $progress).appendTo($consolePanel);
     setTimeout(() => {
       $toast.css("opacity", "1");
@@ -206,8 +211,7 @@ django.jQuery(function ($) {
   // Copy on selection because browsers may reserve Ctrl+Shift+C.
   // Leave Ctrl+C and Ctrl+Shift+V to xterm.
   function copySelection() {
-    // Search selections happen while focus is in the search input, so
-    // requiring terminal focus copies only selections the user made.
+    if (selectingSearch) return;
     if (!terminal.hasSelection() || document.activeElement !== terminal.textarea) {
       copiedText = "";
       return;
@@ -220,20 +224,20 @@ django.jQuery(function ($) {
       // Only confirm once the clipboard has accepted the text.
       navigator.clipboard
         .writeText(text)
-        .then(showCopiedToast)
-        .catch(() => {});
+        .then(() => showCopyToast(true))
+        .catch(() => showCopyToast(false));
     } else {
       // Fallback where the async clipboard API is unavailable (for
       // example, a non-secure origin). Restore terminal focus afterwards.
       const $textarea = $("<textarea>")
         .val(text)
         .css({ position: "fixed", opacity: 0 })
-        .appendTo("body");
+        .appendTo($consolePanel);
       $textarea[0].select();
       const copied = document.execCommand("copy");
       $textarea.remove();
       terminal.focus();
-      if (copied) showCopiedToast();
+      showCopyToast(copied);
     }
   }
 
@@ -256,6 +260,19 @@ django.jQuery(function ($) {
     });
     fit = new FitAddon.FitAddon();
     search = new SearchAddon.SearchAddon({ highlightLimit: searchHighlightLimit });
+    // The addon also selects matches when output refreshes, even if the terminal
+    // has focus. Do not copy those selections over the user's clipboard.
+    ["findNext", "findPrevious"].forEach((method) => {
+      const find = search[method].bind(search);
+      search[method] = (...args) => {
+        selectingSearch = true;
+        try {
+          return find(...args);
+        } finally {
+          selectingSearch = false;
+        }
+      };
+    });
     terminal.loadAddon(fit);
     terminal.loadAddon(search);
     search.onDidChangeResults(updateSearchResults);
