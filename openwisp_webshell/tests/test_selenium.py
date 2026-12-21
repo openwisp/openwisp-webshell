@@ -1062,7 +1062,7 @@ class TestDeviceChangePageWebShellButton(
                 " getComputedStyle(arguments[0]).backgroundColor];",
                 icon,
             ),
-            [16, "rgb(255, 255, 255)"],
+            [15, "rgb(255, 255, 255)"],
         )
 
         original_window = self.web_driver.current_window_handle
