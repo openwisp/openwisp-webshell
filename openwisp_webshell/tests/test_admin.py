@@ -609,6 +609,18 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
             register_device_admin()
         self.assertIs(site._registry[type(self.device)], original_admin)
 
+    def test_webshell_settings_follow_config_settings_inline(self):
+        organization_admin = admin.site._registry[
+            load_model("openwisp_users", "Organization")
+        ]
+        inline_models = [inline.model for inline in organization_admin.inlines]
+        config_settings = load_model("config", "OrganizationConfigSettings")
+        config_index = inline_models.index(config_settings)
+        self.assertEqual(
+            inline_models[config_index + 1],
+            WebshellSettingsInline.model,
+        )
+
     def test_organization_administrator_can_modify_setting(self):
         manager = self._create_administrator(
             organizations=[self.org], username="manager"

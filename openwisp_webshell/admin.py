@@ -127,9 +127,9 @@ def register_organization_inline():
     organization_admin = admin.site._registry[Organization]
     if WebshellSettingsInline not in organization_admin.inlines:
         inlines = list(organization_admin.inlines)
-        geo_settings = load_model("geo", "OrganizationGeoSettings")
+        config_settings = load_model("config", "OrganizationConfigSettings")
         for index, inline in enumerate(inlines):
-            if inline.model is geo_settings:
+            if inline.model is config_settings:
                 inlines.insert(index + 1, WebshellSettingsInline)
                 break
         else:
