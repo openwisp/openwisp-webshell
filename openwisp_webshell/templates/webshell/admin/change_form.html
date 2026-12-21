@@ -1,0 +1,15 @@
+{% extends webshell_parent_template %}
+{% load i18n %}
+
+{% block object-tools-items %}
+{% if webshell_can_open %}
+{# The disabled reason goes on the <li>: browsers suppress tooltips on disabled buttons. #}
+<li class="webshell-change-action"{% if not webshell_has_connection %} title="{% trans 'Add or enable SSH credentials for this device to open Web Shell.' %}"{% endif %}>
+    <form action="{% url 'admin:config_device_open_terminal' original.pk %}" method="post" target="_blank">
+        {% csrf_token %}
+        <button type="submit" class="button"{% if not webshell_has_connection %} disabled aria-label="{% trans 'Open Shell. Add or enable SSH credentials for this device to open Web Shell.' %}"{% endif %}><span class="webshell-open-shell-icon" aria-hidden="true"></span>{% trans "Open Shell" %}</button>
+    </form>
+</li>
+{% endif %}
+{{ block.super }}
+{% endblock %}

@@ -1,0 +1,23 @@
+.webshell-change-action {
+  margin-top: -2px;
+}
+.webshell-change-action form {
+  display: block;
+}
+.webshell-change-action .button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  box-sizing: border-box;
+  width: 100%;
+}
+.webshell-open-shell-icon {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  background: currentColor;
+  mask: url("../images/icons/terminal.svg") no-repeat center / contain;
+  -webkit-mask: url("../images/icons/terminal.svg") no-repeat center / contain;
+}

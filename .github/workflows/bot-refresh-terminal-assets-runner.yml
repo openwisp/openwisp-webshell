@@ -1,0 +1,148 @@
+name: Terminal Assets Bot Runner
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] Only the PR number crosses from the read-only trigger; the runner verifies it before use.
+    workflows: ["Terminal Assets Bot Trigger"]
+    branches: ["dependabot/npm_and_yarn/**"]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  # An older trigger finishing late must not cancel the refresh for a newer head.
+  group: refresh-terminal-assets-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
+
+jobs:
+  generate:
+    name: Generate updated static files
+    if: >-
+      github.event.workflow_run.path == '.github/workflows/bot-refresh-terminal-assets-trigger.yml' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/npm_and_yarn/')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read # Download the PR number from the successful trigger run.
+      contents: read # Check out the trusted default-branch scripts.
+      pull-requests: read # Verify the PR against the triggering run before using its data.
+    outputs:
+      changed: ${{ steps.generate.outputs.changed }}
+      pr_number: ${{ steps.verify.outputs.pr_number }}
+    steps:
+      - name: Download PR metadata
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: terminal-assets-metadata
+          path: ${{ runner.temp }}/terminal-assets-metadata
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+
+      - name: Verify the triggering pull request
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # The artifact is only a hint. GitHub's API must confirm its association.
+          read -r number < "$RUNNER_TEMP/terminal-assets-metadata/pr_number"
+          [[ "$number" =~ ^[1-9][0-9]*$ ]] || exit 1
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number")
+          if ! jq -e --arg repo "$GITHUB_REPOSITORY" --arg branch "$HEAD_BRANCH" --arg sha "$HEAD_SHA" '
+            .state == "open" and .user.login == "dependabot[bot]" and
+            .base.ref == "master" and .head.repo.full_name == $repo and
+            .head.ref == $branch and .head.sha == $sha
+          ' <<< "$pr" > /dev/null; then
+            exit 0 # The PR is no longer eligible or its head has moved.
+          fi
+          echo "pr_number=$number" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout trusted default branch
+        if: steps.verify.outputs.pr_number != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Generate assets from the proposed versions
+        id: generate
+        if: steps.verify.outputs.pr_number != ''
+        env:
+          PR_NUMBER: ${{ steps.verify.outputs.pr_number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          OUTPUT: ${{ runner.temp }}/terminal-assets
+        run: |
+          # Fetch PR blobs as data. Do not check out a PR worktree.
+          git fetch --depth=1 origin "refs/pull/$PR_NUMBER/head"
+          if [ "$(git rev-parse FETCH_HEAD)" != "$HEAD_SHA" ]; then
+            exit 0 # A newer run will handle the new head.
+          fi
+          python3 scripts/refresh-vendor-assets.py generate "$HEAD_SHA" "$OUTPUT"
+          if [ -d "$OUTPUT" ]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload changed static files
+        if: steps.generate.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: terminal-assets
+          path: ${{ runner.temp }}/terminal-assets
+          if-no-files-found: error
+          retention-days: 1
+
+  commit:
+    name: Commit updated static files
+    needs: generate
+    if: needs.generate.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # Check out the trusted base scripts.
+      pull-requests: read # Check the PR head before creating the App token.
+    steps:
+      - name: Checkout trusted validation script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download changed static files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: terminal-assets
+          path: ${{ runner.temp }}/terminal-assets
+
+      - name: Verify the PR is still current and prepare the commit
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.generate.outputs.pr_number }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          current=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --json state,headRefOid --jq '[.state, .headRefOid] | join(" ")')
+          if [ "$current" != "OPEN $HEAD_SHA" ]; then
+            exit 0
+          fi
+          python3 scripts/refresh-vendor-assets.py commit-request \
+            "$RUNNER_TEMP/terminal-assets" "$GITHUB_REPOSITORY" "$HEAD_BRANCH" "$HEAD_SHA" \
+            > "$RUNNER_TEMP/terminal-commit.json"
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+
+      - name: Create repository-scoped token
+        if: steps.prepare.outputs.ready == 'true'
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.OPENWISP_BOT_APP_ID }}
+          private-key: ${{ secrets.OPENWISP_BOT_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Commit only the refreshed static files
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: gh api graphql --input "$RUNNER_TEMP/terminal-commit.json"
