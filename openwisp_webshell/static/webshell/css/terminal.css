@@ -1,3 +1,25 @@
+/* Let the admin header and messages take their natural height before the terminal. */
+body.webshell #container {
+  min-height: 100vh;
+}
+body.webshell #main-content {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+body.webshell #main,
+body.webshell #main > .content,
+body.webshell #content,
+body.webshell #webshell-console {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+body.webshell .webshell-terminal {
+  flex: 1;
+  min-height: 20rem;
+}
 /* Keep the admin heading, session controls, and terminal together on small screens. */
 .webshell-header,
 .webshell-heading,
@@ -18,7 +40,7 @@
   color: var(--body-quiet-color);
 }
 .webshell-actions > button,
-.webshell-actions > .webshell-settings > button {
+.webshell-actions > .webshell-preferences > button {
   padding: 0.4rem 0.8rem;
   font-size: 13px;
   line-height: 20px;
@@ -91,23 +113,24 @@
 .webshell-icon-search {
   --webshell-icon: url("../images/icons/search.svg");
 }
-.webshell-icon-settings {
-  --webshell-icon: url("../images/icons/settings.svg");
+.webshell-icon-preferences {
+  --webshell-icon: url("../images/icons/cog.svg");
 }
 .webshell-icon-fullscreen {
   --webshell-icon: url("../images/icons/fullscreen.svg");
 }
-.webshell-icon-up {
-  --webshell-icon: url("../images/icons/chevron-up.svg");
-}
+.webshell-icon-up,
 .webshell-icon-down {
-  --webshell-icon: url("../images/icons/chevron-down.svg");
+  --webshell-icon: url("../../ui/openwisp/images/down-arrow.svg");
+}
+.webshell-icon-up {
+  transform: rotate(180deg);
 }
 .webshell-icon-close {
   --webshell-icon: url("../images/icons/close.svg");
 }
 .webshell-icon-terminal {
-  --webshell-icon: url("../images/icons/terminal-placeholder.svg");
+  --webshell-icon: url("../images/icons/terminal.svg");
 }
 .webshell .webshell-tool:hover,
 .webshell .webshell-tool:focus-visible,
@@ -129,9 +152,6 @@
   background-color: var(--darkened-bg);
   background-image: url("../../ui/openwisp/images/info.svg");
 }
-.webshell ul.messagelist #status[hidden] {
-  display: none;
-}
 /* Anchor the popover to the toolbar so it fits even when the header wraps. */
 .webshell-header > .webshell-actions {
   position: relative;
@@ -151,13 +171,13 @@
   background: var(--body-bg);
   box-shadow: 0 2px 8px var(--hairline-color);
 }
-.webshell-settings-heading {
+.webshell-preferences-heading {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 0.5rem;
 }
-.webshell #settings-reset {
+.webshell #preferences-reset {
   padding: 0;
   border: 0;
   color: var(--ow-link-highlighted, var(--ow-color-primary));
@@ -203,6 +223,8 @@
 }
 .webshell-terminal {
   position: relative;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   border-radius: 4px;
 }
@@ -263,15 +285,17 @@
   background: var(--ow-color-highlight, var(--darkened-bg));
 }
 #terminal {
-  box-sizing: border-box;
-  height: max(32rem, calc(100vh - 10rem));
-  min-width: 0;
+  flex: 1;
+  min-height: 0;
   border-radius: 4px;
   background: #000;
 }
-/* The fit addon subtracts padding on xterm, not on its parent. */
+/* The xterm fit addon accounts for padding only on the xterm element.
+   Give xterm the full terminal height so its viewport and scrollbar reach
+   the bottom, and put the padding here so the addon sizes rows correctly. */
 #terminal .xterm {
   box-sizing: border-box;
+  height: 100%;
   padding: 0.75rem;
 }
 #terminal .xterm-viewport {
@@ -324,16 +348,52 @@
   overflow: visible;
   clip-path: none;
 }
-#webshell-console:fullscreen .webshell-terminal,
+#webshell-console:fullscreen .webshell-terminal {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  border-radius: 0;
+}
 #webshell-console:fullscreen #terminal {
   border-radius: 0;
 }
-#webshell-console:fullscreen .webshell-terminal {
-  flex: 1;
-  min-height: 0;
+
+/*Select on copy toast confirmation */
+.webshell-toast {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 9999;
+  padding: 12px 20px 15px;
+  border-radius: 5px;
+  background: var(--ow-color-fg-darker);
+  color: var(--ow-color-white);
+  opacity: 0;
+  transition: opacity 0.5s ease-in-out;
+  cursor: pointer;
 }
-#webshell-console:fullscreen #terminal {
-  height: 100%;
+.webshell-toast-message {
+  display: flex;
+  align-items: center;
+}
+.webshell-toast-icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-right: 0.3rem;
+  background: url("../../ui/openwisp/images/check.svg") no-repeat center / contain;
+  /* Same green tint as the preferences success icon. */
+  filter: invert(48%) sepia(98%) saturate(546%) hue-rotate(95deg) brightness(95%)
+    contrast(90%);
+}
+.webshell-toast-progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 4px;
+  background: var(--ow-color-primary);
+  transition: width 3s linear;
 }
 
 #disconnect-dialog {

@@ -17,8 +17,8 @@ django.jQuery(function ($) {
   const $searchPanel = $("#search-panel");
   const $searchInput = $("#search-input");
   const $searchResult = $("#search-result");
-  const $settingsToggle = $("#settings-toggle");
-  const $settingsPanel = $("#settings-panel");
+  const $preferencesToggle = $("#preferences-toggle");
+  const $preferencesPanel = $("#preferences-panel");
   const $fontSize = $("#font-size");
   const $cursorStyle = $("#cursor-style");
   const $colorScheme = $("#color-scheme");
@@ -47,6 +47,7 @@ django.jQuery(function ($) {
   let state;
   let lastSize;
   let hasOutput = false;
+  let copiedText = "";
   let sessionClosed = false;
   let accessRevoked = false;
   let slowTimer;
@@ -180,6 +181,62 @@ django.jQuery(function ($) {
     $status.text(output.ready).prop("hidden", true);
   }
 
+  // Attach the toast to the console so it remains visible in fullscreen.
+  function showCopiedToast() {
+    $(".webshell-toast").remove();
+    const $toast = $('<div class="webshell-toast" role="status"></div>');
+    const $message = $('<div class="webshell-toast-message"></div>');
+    const $icon = $('<span class="webshell-toast-icon" aria-hidden="true"></span>');
+    const $progress = $('<div class="webshell-toast-progress"></div>');
+    $message.append($icon, document.createTextNode($consolePanel.data("copied")));
+    $toast.append($message, $progress).appendTo($consolePanel);
+    setTimeout(() => {
+      $toast.css("opacity", "1");
+    }, 10);
+    setTimeout(() => {
+      $progress.css("width", "0%");
+    }, 10);
+    setTimeout(() => {
+      $toast.css("opacity", "0");
+      setTimeout(() => $toast.remove(), 500);
+    }, 3000);
+    $toast.on("click", () => $toast.remove());
+  }
+
+  // Copy on selection because browsers may reserve Ctrl+Shift+C.
+  // Leave Ctrl+C and Ctrl+Shift+V to xterm.
+  function copySelection() {
+    // Search selections happen while focus is in the search input, so
+    // requiring terminal focus copies only selections the user made.
+    if (!terminal.hasSelection() || document.activeElement !== terminal.textarea) {
+      copiedText = "";
+      return;
+    }
+    const text = terminal.getSelection();
+    // Selection changes fire repeatedly while dragging over the same text.
+    if (!text || text === copiedText) return;
+    copiedText = text;
+    if (navigator.clipboard?.writeText) {
+      // Only confirm once the clipboard has accepted the text.
+      navigator.clipboard
+        .writeText(text)
+        .then(showCopiedToast)
+        .catch(() => {});
+    } else {
+      // Fallback where the async clipboard API is unavailable (for
+      // example, a non-secure origin). Restore terminal focus afterwards.
+      const $textarea = $("<textarea>")
+        .val(text)
+        .css({ position: "fixed", opacity: 0 })
+        .appendTo("body");
+      $textarea[0].select();
+      const copied = document.execCommand("copy");
+      $textarea.remove();
+      terminal.focus();
+      if (copied) showCopiedToast();
+    }
+  }
+
   /**
    * Create an empty terminal so output from separate SSH sessions is not mixed.
    * Dispose the previous terminal and clear search and session state, while
@@ -206,7 +263,9 @@ django.jQuery(function ($) {
     $searchResult.text("");
     terminal.open($viewport[0]);
     terminal.onData(forwardTerminalInput);
+    terminal.onSelectionChange(copySelection);
     hasOutput = false;
+    copiedText = "";
     sessionClosed = false;
     lastSize = undefined;
   }
@@ -253,7 +312,7 @@ django.jQuery(function ($) {
     if (message.status === "ready" && state === "connecting") {
       updateConnectionState("ready", output.ready);
       syncTerminalSize();
-      if ($searchPanel.prop("hidden") && $settingsPanel.prop("hidden"))
+      if ($searchPanel.prop("hidden") && $preferencesPanel.prop("hidden"))
         terminal.focus();
     } else if (message.status === "closed") {
       // A shell exit (for example Ctrl+D) ends the session like Disconnect.
@@ -357,7 +416,7 @@ django.jQuery(function ($) {
         closeSearch();
         return;
       }
-      togglePanel($settingsPanel, $settingsToggle, false);
+      togglePanel($preferencesPanel, $preferencesToggle, false);
       togglePanel($searchPanel, $searchToggle, true);
       $searchInput.trigger("focus");
     });
@@ -376,7 +435,7 @@ django.jQuery(function ($) {
     $("#search-close").on("click", closeSearch);
   }
 
-  // Appearance
+  // Preferences
   function terminalTheme() {
     if ($colorScheme.val() === "light") {
       return { background: "#ffffff", foreground: "#000000", cursor: "#000000" };
@@ -391,7 +450,7 @@ django.jQuery(function ($) {
     $viewport.css("background-color", terminal.options.theme.background || "");
   }
 
-  function resetSettings() {
+  function resetPreferences() {
     $fontSize.find('[value="14"]').prop("checked", true);
     $cursorStyle.find('[value="block"]').prop("checked", true);
     $colorScheme.val("dark");
@@ -401,10 +460,44 @@ django.jQuery(function ($) {
     syncTerminalSize();
   }
 
-  function initSettings() {
-    $settingsToggle.on("click", () => {
-      if ($settingsPanel.prop("hidden") && !$searchPanel.prop("hidden")) closeSearch();
-      togglePanel($settingsPanel, $settingsToggle, $settingsPanel.prop("hidden"));
+  function closePreferences() {
+    togglePanel($preferencesPanel, $preferencesToggle, false);
+  }
+
+  function initPreferences() {
+    $preferencesToggle.on("click", () => {
+      if ($preferencesPanel.prop("hidden") && !$searchPanel.prop("hidden"))
+        closeSearch();
+      togglePanel(
+        $preferencesPanel,
+        $preferencesToggle,
+        $preferencesPanel.prop("hidden"),
+      );
+    });
+    // Capture Escape before it reaches xterm, so dismissing the panel does
+    // not forward the keypress to the SSH session.
+    document.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key !== "Escape" || $preferencesPanel.prop("hidden")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        closePreferences();
+        terminal?.focus();
+      },
+      true,
+    );
+    // Clicks inside the terminal bubble here too, so they dismiss the
+    // panel like any other click outside it.
+    $(document).on("click", (event) => {
+      if ($preferencesPanel.prop("hidden")) return;
+      if (
+        $preferencesPanel[0].contains(event.target) ||
+        $preferencesToggle[0].contains(event.target)
+      ) {
+        return;
+      }
+      closePreferences();
     });
     $fontSize.on("change", () => {
       terminal.options.fontSize = Number($fontSize.find(":checked").val());
@@ -414,7 +507,7 @@ django.jQuery(function ($) {
       terminal.options.cursorStyle = $cursorStyle.find(":checked").val();
     });
     $colorScheme.on("change", applyColorScheme);
-    $("#settings-reset").on("click", resetSettings);
+    $("#preferences-reset").on("click", resetPreferences);
   }
 
   // Fullscreen
@@ -447,7 +540,7 @@ django.jQuery(function ($) {
   }
 
   initSearch();
-  initSettings();
+  initPreferences();
   initFullscreen();
   $disconnect.on("click", requestDisconnect);
   $("#disconnect-cancel").on("click", () => $disconnectDialog[0].close());

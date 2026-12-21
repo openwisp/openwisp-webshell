@@ -38,7 +38,7 @@
 {% block content_subtitle %}{% endblock %}
 
 {% block content %}
-<div id="webshell-console" data-scheme="dark" data-autostart="{{ autostart|yesno:'true,false' }}">
+<div id="webshell-console" data-scheme="dark" data-autostart="{{ autostart|yesno:'true,false' }}" data-copied="{% translate 'Copied to clipboard' %}">
   <div class="webshell-header">
     <div class="webshell-heading">
       <h1>{% translate "Web Shell" %} <span>({{ device.name }})</span></h1>
@@ -51,10 +51,10 @@
       <button id="disconnect" class="button" type="button"{% if not autostart %} hidden{% endif %}>{% if autostart %}{% translate "Cancel" %}{% else %}{% translate "Disconnect" %}{% endif %}</button>
       <button id="relaunch" class="button webshell-action" type="button"{% if autostart %} hidden{% endif %} data-start-session="{% translate 'Start session' %}" data-connect="{% translate 'Connect' %}" data-retry="{% translate 'Retry' %}">{% translate "Start session" %}</button>
       <button id="search-toggle" class="button webshell-tool" type="button" aria-controls="search-panel" aria-expanded="false" title="{% translate 'Search terminal output' %}"><span class="webshell-icon webshell-icon-search" aria-hidden="true"></span><span class="webshell-tool-label">{% translate "Search terminal output" %}</span></button>
-      <div class="webshell-settings">
-        <button id="settings-toggle" class="button webshell-tool" type="button" aria-controls="settings-panel" aria-expanded="false" title="{% translate 'Terminal settings' %}"><span class="webshell-icon webshell-icon-settings" aria-hidden="true"></span><span class="webshell-tool-label">{% translate "Terminal settings" %}</span></button>
-        <div id="settings-panel" class="webshell-popover" hidden>
-          <div class="webshell-settings-heading"><strong>{% translate "Terminal settings" %}</strong><button id="settings-reset" type="button">{% translate "Reset to defaults" %}</button></div>
+      <div class="webshell-preferences">
+        <button id="preferences-toggle" class="button webshell-tool" type="button" aria-controls="preferences-panel" aria-expanded="false" title="{% translate 'Terminal preferences' %}"><span class="webshell-icon webshell-icon-preferences" aria-hidden="true"></span><span class="webshell-tool-label">{% translate "Terminal preferences" %}</span></button>
+        <div id="preferences-panel" class="webshell-popover" hidden>
+          <div class="webshell-preferences-heading"><strong>{% translate "Terminal preferences" %}</strong><button id="preferences-reset" type="button">{% translate "Reset to defaults" %}</button></div>
           <fieldset id="font-size" class="webshell-segments">
             <legend>{% translate "Font size" %}</legend>
             <label><input type="radio" name="font-size" value="12"><span>12px</span></label>

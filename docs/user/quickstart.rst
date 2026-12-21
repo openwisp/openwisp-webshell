@@ -85,8 +85,7 @@ Opening a Session
 ~~~~~~~~~~~~~~~~~
 
 1. Navigate to the **Devices** page in the OpenWISP admin.
-2. Click the terminal icon next to the device's IP address. Alternatively,
-   open the device's administration page and click **Open Web Shell**.
+2. Open the device's administration page and click **Open Shell**.
 3. Wait for the connection to be established before entering commands in
    the terminal.
 
@@ -101,7 +100,8 @@ The following controls are available in Web Shell:
 - **Search**: find text in the terminal output.
 - **Fullscreen**: expand the terminal to fill the screen, if supported by
   the browser.
-- **Appearance**: customize the font size, color scheme and cursor style.
+- **Terminal preferences**: customize the font size, color scheme and
+  cursor style.
 
 The terminal automatically adjusts to the size of the browser window.
 
@@ -132,8 +132,6 @@ Check that:
 - The user has the required permissions and organization access.
 - The device and its organization are active.
 - The device has an enabled SSH connection configured.
-- The device has an IP address, if accessing Web Shell from the device
-  list.
 
 Connection or Authentication Failed
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -1,13 +1,9 @@
 from django.contrib import admin
 from django.core.exceptions import PermissionDenied
-from django.db.models import Exists, OuterRef
 from django.http import Http404
-from django.middleware.csrf import get_token
 from django.shortcuts import render
-from django.urls import path, reverse
+from django.urls import path
 from django.utils.decorators import method_decorator
-from django.utils.html import format_html
-from django.utils.translation import gettext_lazy as _
 from django.views.decorators.http import require_http_methods
 from swapper import load_model
 
@@ -40,79 +36,23 @@ class WebshellSettingsInline(admin.StackedInline):
 
 
 class WebshellDeviceAdminMixin:
-    def get_list_display(self, request):
-        """
-        Show a Web Shell button beside the device IP when access is allowed.
-        """
-        fields = list(super().get_list_display(request))
-        if "ip" not in fields:
-            return fields
-
-        def ip_with_webshell(device):
-            ip = self.ip(device)
-            if (
-                not ip
-                or not has_webshell_permission(request.user, device)
-                or not device.webshell_has_connection
-            ):
-                return ip
-            terminal_url = reverse(
-                "admin:config_device_open_terminal", args=[device.pk]
-            )
-            return format_html(
-                '<span class="webshell-ip">{}'
-                '<button type="button" class="toggle-btn webshell-changelist-button" '
-                'data-webshell-url="{}" data-csrf-token="{}" '
-                'aria-label="{}" title="{}">'
-                '<span class="webshell-changelist-glyph" aria-hidden="true"></span>'
-                "</button></span>",
-                ip,
-                terminal_url,
-                get_token(request),
-                _("Open Web Shell"),
-                _("Open Web Shell"),
-            )
-
-        ip_with_webshell.short_description = getattr(
-            self.ip, "short_description", _("IP address")
-        )
-        ip_with_webshell.admin_order_field = getattr(self.ip, "admin_order_field", None)
-        fields[fields.index("ip")] = ip_with_webshell
-        return fields
-
     def render_change_form(self, request, context, *args, **kwargs):
         context["webshell_parent_template"] = self.webshell_parent_template
         device = context.get("original")
-        context["webshell_can_open"] = bool(
-            device and has_webshell_permission(request.user, device)
+        can_open = bool(device and has_webshell_permission(request.user, device))
+        context["webshell_can_open"] = can_open
+        # Match Controller's SSH candidates without probing the connection.
+        context["webshell_has_connection"] = bool(
+            can_open
+            and DeviceConnection.objects.filter(
+                device=device,
+                enabled=True,
+                credentials__connector=(
+                    "openwisp_controller.connection.connectors.ssh.Ssh"
+                ),
+            ).exists()
         )
         return super().render_change_form(request, context, *args, **kwargs)
-
-    def get_queryset(self, request):
-        # Match Controller's SSH candidates without probing each device on page load.
-        queryset = super().get_queryset(request)
-        list_related = self.get_list_select_related(request)
-        # Selecting organization settings disables Django's automatic changelist
-        # selection, so retain the registered admin's related objects as well.
-        if list_related is True:
-            list_related = [
-                field.name
-                for field in self.model._meta.concrete_fields
-                if field.is_relation and not field.null
-            ]
-        if list_related:
-            queryset = queryset.select_related(*list_related)
-        return queryset.select_related("organization__webshell_settings").annotate(
-            webshell_has_connection=Exists(
-                DeviceConnection.objects.filter(
-                    device_id=OuterRef("pk"),
-                    enabled=True,
-                    credentials__connector=(
-                        "openwisp_controller.connection.connectors.ssh.Ssh"
-                    ),
-                )
-            )
-        )
 
     def get_urls(self):
         custom_urls = [
@@ -161,12 +101,8 @@ def register_device_admin():
 
     media_css = dict(getattr(base_device_admin.Media, "css", {}))
     media_css["all"] = tuple(media_css.get("all", ())) + (
-        "webshell/css/changelist.css",
+        "webshell/css/change-form.css",
     )
-    media_js = tuple(getattr(base_device_admin.Media, "js", ()))
-    if "admin/js/jquery.init.js" not in media_js:
-        media_js = ("admin/js/jquery.init.js",) + media_js
-    media_js += ("webshell/js/changelist.js",)
 
     class DeviceAdmin(WebshellDeviceAdminMixin, base_device_admin):
         list_display = list(base_device_admin.list_display)
@@ -180,7 +116,6 @@ def register_device_admin():
 
         class Media(base_device_admin.Media):
             css = media_css
-            js = media_js
 
     admin.site.unregister(Device)
     admin.site.register(Device, DeviceAdmin)

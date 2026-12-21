@@ -30,7 +30,7 @@ class WebShellSeleniumMixin(CreateConnectionsMixin, SeleniumTestMixin):
         self.addCleanup(self._close_shell, original_window)
         self.find_element(
             By.CSS_SELECTOR,
-            'form[action*="/config/device/"][action$="/webshell/"] button',
+            ".webshell-change-action button",
             timeout=timeout,
         ).click()
         self._switch_to_new_window({original_window}, timeout=timeout)
@@ -194,9 +194,10 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             self.web_driver.find_element(By.ID, "search-panel").is_displayed(), False
         )
 
-    def test_settings_change_terminal_appearance(self):
+    def test_terminal_preferences_are_applied(self):
         self._start_controlled_socket()
-        self.find_element(By.ID, "settings-toggle").click()
+        self._receive_status("ready")
+        self.find_element(By.ID, "preferences-toggle").click()
         self.find_element(By.CSS_SELECTOR, '#font-size label:has([value="18"])').click()
         self.find_element(
             By.CSS_SELECTOR, '#cursor-style label:has([value="bar"])'
@@ -209,7 +210,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             ),
             [18, "bar", "rgb(255, 255, 255)"],
         )
-        self.find_element(By.ID, "settings-reset").click()
+        self.find_element(By.ID, "preferences-reset").click()
         self.assertEqual(
             self.web_driver.execute_script(
                 "return [testTerminal.options.fontSize, testTerminal.options.cursorStyle, "
@@ -217,6 +218,23 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             ),
             [14, "block", "dark"],
         )
+        # Clicking inside the terminal dismisses the preferences panel.
+        ActionChains(self.web_driver).move_to_element(
+            self.find_element(By.ID, "terminal")
+        ).click().perform()
+        self.assertEqual(
+            self.web_driver.find_element(By.ID, "preferences-panel").is_displayed(),
+            False,
+        )
+        # Escape dismisses it too, without reaching the SSH session.
+        self.find_element(By.ID, "preferences-toggle").click()
+        self.web_driver.execute_script("testTerminal.focus();")
+        self.web_driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+        self.assertEqual(
+            self.web_driver.find_element(By.ID, "preferences-panel").is_displayed(),
+            False,
+        )
+        self.assertEqual(self._sent_messages("input"), [])
 
     def test_fullscreen_can_be_entered_and_exited(self):
         toggle = self.find_element(By.ID, "fullscreen-toggle")
@@ -380,6 +398,13 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.assertEqual(
             self.find_element(By.ID, "search-close").accessible_name, "Close search"
         )
+        # The scrollbar (the xterm viewport) reaches the bottom of #terminal.
+        terminal_bottom, viewport_bottom = self.web_driver.execute_script(
+            "const terminal = document.getElementById('terminal');"
+            "return [terminal.getBoundingClientRect().bottom,"
+            " terminal.querySelector('.xterm-viewport').getBoundingClientRect().bottom];"
+        )
+        self.assertLessEqual(abs(terminal_bottom - viewport_bottom), 1)
 
     def test_search_icon_hover_and_pressed_states_use_theme_colors(self):
         toggle = self.find_element(By.ID, "search-toggle")
@@ -421,7 +446,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             self.web_driver.find_element(By.ID, "search-panel").is_displayed(), False
         )
 
-    def test_settings_panel_fits_on_a_narrow_screen(self):
+    def test_preferences_panel_fits_on_a_narrow_screen(self):
         original_size = self.web_driver.get_window_size()
         self.addCleanup(
             self.web_driver.set_window_size,
@@ -429,8 +454,8 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             original_size["height"],
         )
         self.web_driver.set_window_size(375, 800)
-        self.find_element(By.ID, "settings-toggle").click()
-        panel = self.find_element(By.ID, "settings-panel")
+        self.find_element(By.ID, "preferences-toggle").click()
+        panel = self.find_element(By.ID, "preferences-panel")
         panel_bounds = panel.rect
         viewport_width = self.web_driver.execute_script("return window.innerWidth")
         self.assertGreaterEqual(panel_bounds["x"], 0)
@@ -443,19 +468,27 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.assertIn("Start a new session", status.text)
         self.assertIn("icon-no.svg", status.value_of_css_property("background-image"))
 
-    def test_open_settings_button_stays_highlighted_after_clicking_outside(self):
-        toggle = self.find_element(By.ID, "settings-toggle")
+    def test_preferences_panel_closes_after_clicking_outside(self):
+        toggle = self.find_element(By.ID, "preferences-toggle")
         default_color = toggle.value_of_css_property("color")
         default_background = toggle.value_of_css_property("background-color")
         toggle.click()
+        self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
         ActionChains(self.web_driver).move_to_element(
             self.find_element(By.CSS_SELECTOR, ".webshell-heading h1")
         ).click().perform()
-        self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
-        self.assertNotEqual(toggle.value_of_css_property("color"), default_color)
-        self.assertNotEqual(
-            toggle.value_of_css_property("background-color"), default_background
+        self.assertEqual(toggle.get_attribute("aria-expanded"), "false")
+        self.assertEqual(
+            self.web_driver.find_element(By.ID, "preferences-panel").is_displayed(),
+            False,
         )
+        # The button background transitions back to its default shade.
+        self.wait_until(
+            lambda driver: toggle.value_of_css_property("background-color")
+            == default_background,
+            timeout=5,
+        )
+        self.assertEqual(toggle.value_of_css_property("color"), default_color)
 
     def test_fullscreen_button_is_not_highlighted_after_clicking_outside(self):
         toggle = self.find_element(By.ID, "fullscreen-toggle")
@@ -528,9 +561,79 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             "Input was not sent. Send a smaller paste or wait for the connection to catch up.",
         )
 
-    def test_reconnecting_clears_terminal_and_preserves_appearance(self):
+    def test_selected_terminal_text_is_copied_on_select(self):
         self._start_controlled_socket()
-        self.find_element(By.ID, "settings-toggle").click()
+        self._receive_status("ready")
+        self._receive_output("copy this line")
+        # Headless Chrome cannot grant clipboard permission, so capture the
+        # text handed to the clipboard API instead of reading it back.
+        copied = self.web_driver.execute_script("""
+            window.copiedText = "";
+            navigator.clipboard.writeText = (text) => {
+                window.copiedText = text;
+                return Promise.resolve();
+            };
+            testTerminal.focus();
+            testTerminal.select(0, 0, 14);
+            return window.copiedText;
+            """)
+        self.assertEqual(copied, "copy this line")
+        # A successful copy confirms with a toast, without moving focus.
+        self.wait_until(
+            lambda driver: (
+                driver.find_elements(By.CSS_SELECTOR, ".webshell-toast")
+                and driver.find_element(By.CSS_SELECTOR, ".webshell-toast").text
+                == "Copied to clipboard"
+            ),
+            timeout=5,
+        )
+        self.assertEqual(
+            self.web_driver.execute_script(
+                "return document.activeElement === testTerminal.textarea;"
+            ),
+            True,
+        )
+        # Copying again replaces the toast instead of stacking a second one.
+        self.web_driver.execute_script(
+            "testTerminal.clearSelection(); testTerminal.select(0, 0, 14);"
+        )
+        self.wait_until(
+            lambda driver: len(driver.find_elements(By.CSS_SELECTOR, ".webshell-toast"))
+            == 1,
+            timeout=5,
+        )
+        # Clicking the toast dismisses it.
+        self.find_element(By.CSS_SELECTOR, ".webshell-toast").click()
+        self.assertEqual(
+            self.web_driver.find_elements(By.CSS_SELECTOR, ".webshell-toast"),
+            [],
+        )
+        # A failed clipboard write shows no toast.
+        self.web_driver.execute_script("""
+            navigator.clipboard.writeText = () =>
+                Promise.reject(new Error("denied"));
+            testTerminal.clearSelection();
+            testTerminal.select(0, 0, 5);
+            """)
+        self.assertEqual(
+            self.web_driver.find_elements(By.CSS_SELECTOR, ".webshell-toast"),
+            [],
+        )
+        # Without a selection, Ctrl+C still interrupts the session. The
+        # helper textarea sits off-screen, so find it without waiting for
+        # visibility.
+        self.web_driver.execute_script("testTerminal.clearSelection();")
+        self.web_driver.find_element(
+            By.CSS_SELECTOR, ".xterm-helper-textarea"
+        ).send_keys(Keys.CONTROL + "c")
+        self.assertEqual(
+            [message["data"] for message in self._sent_messages("input")],
+            ["\x03"],
+        )
+
+    def test_reconnecting_clears_terminal_and_preserves_preferences(self):
+        self._start_controlled_socket()
+        self.find_element(By.ID, "preferences-toggle").click()
         self.find_element(By.CSS_SELECTOR, '#font-size label:has([value="18"])').click()
         self._receive_status("ready")
         self._receive_output("old output")
@@ -747,7 +850,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
             lambda driver: driver.find_element(By.ID, "search-result").text == "1 of 1",
             timeout=5,
         )
-        self.find_element(By.ID, "settings-toggle").click()
+        self.find_element(By.ID, "preferences-toggle").click()
         self.find_element(By.CSS_SELECTOR, '#font-size label:has([value="18"])').click()
         self.assertEqual(
             self.web_driver.execute_script("return testTerminal.options.fontSize"),
@@ -756,13 +859,13 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.find_element(By.ID, "fullscreen-toggle").click()
         self.wait_for_script("return !!document.fullscreenElement", timeout=5)
 
-    def test_search_and_settings_are_exclusive_and_highlight_the_open_panel(self):
+    def test_search_and_preferences_are_exclusive_and_highlight_the_open_panel(self):
         self._start_controlled_socket()
         self._receive_status("ready")
         search_toggle = self.find_element(By.ID, "search-toggle")
-        settings_toggle = self.find_element(By.ID, "settings-toggle")
+        preferences_toggle = self.find_element(By.ID, "preferences-toggle")
         search_color = search_toggle.value_of_css_property("background-color")
-        settings_color = settings_toggle.value_of_css_property("background-color")
+        preferences_color = preferences_toggle.value_of_css_property("background-color")
         search_toggle.click()
         ActionChains(self.web_driver).move_to_element(
             self.find_element(By.ID, "terminal")
@@ -771,7 +874,7 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.assertNotEqual(
             search_toggle.value_of_css_property("background-color"), search_color
         )
-        settings_toggle.click()
+        preferences_toggle.click()
         ActionChains(self.web_driver).move_to_element(
             self.find_element(By.ID, "terminal")
         ).perform()
@@ -782,14 +885,16 @@ class TestWebShell(WebShellSeleniumMixin, StaticLiveServerTestCase):
         self.assertEqual(
             search_toggle.value_of_css_property("background-color"), search_color
         )
-        self.assertEqual(settings_toggle.get_attribute("aria-expanded"), "true")
+        self.assertEqual(preferences_toggle.get_attribute("aria-expanded"), "true")
         self.assertNotEqual(
-            settings_toggle.value_of_css_property("background-color"), settings_color
+            preferences_toggle.value_of_css_property("background-color"),
+            preferences_color,
         )
         search_toggle.click()
-        self.assertEqual(settings_toggle.get_attribute("aria-expanded"), "false")
+        self.assertEqual(preferences_toggle.get_attribute("aria-expanded"), "false")
         self.assertEqual(
-            self.web_driver.find_element(By.ID, "settings-panel").is_displayed(), False
+            self.web_driver.find_element(By.ID, "preferences-panel").is_displayed(),
+            False,
         )
         self.assertEqual(search_toggle.get_attribute("aria-expanded"), "true")
 
@@ -853,7 +958,7 @@ class TestWebShellEndToEnd(WebShellSeleniumMixin, ChannelsLiveServerTestCase):
 
 
 @tag("selenium_tests")
-class TestDeviceChangelistWebShellButton(
+class TestDeviceChangePageWebShellButton(
     WebShellSeleniumMixin, StaticLiveServerTestCase
 ):
     """Keep this separate from browser tests that open a shell in setUp."""
@@ -864,95 +969,65 @@ class TestDeviceChangelistWebShellButton(
         self.device = self._create_shell_device(management_ip="192.0.2.1")
         self.login()
 
-    def test_clicking_button_starts_shell_in_new_tab(self):
-        self.open(reverse("admin:config_device_changelist"))
-        self.assertIn("webshell/js/changelist.js", self.web_driver.page_source)
-        submit_form = self.web_driver.find_element(
-            By.CSS_SELECTOR, "body > form[hidden]"
-        )
-        button = self.find_element(By.CSS_SELECTOR, "button.webshell-changelist-button")
-        dimensions = self.web_driver.execute_script(
-            "return [arguments[0].getBoundingClientRect().width, "
-            "arguments[0].getBoundingClientRect().height];",
-            button,
-        )
-        self.assertEqual(dimensions, [24, 24])
-        self.assertIn("toggle-btn", button.get_attribute("class"))
-        self.assertEqual(button.get_attribute("type"), "button")
-        self.assertEqual(button.get_attribute("aria-label"), "Open Web Shell")
-        self.assertEqual(
-            button.get_attribute("data-webshell-url"),
-            reverse("admin:config_device_open_terminal", args=[self.device.pk]),
-        )
-        self.assertNotEqual(button.get_attribute("data-csrf-token"), "")
-        glyph = button.find_element(By.CSS_SELECTOR, ".webshell-changelist-glyph")
+    def test_open_shell_button_starts_shell_in_new_tab(self):
+        self.open(reverse("admin:config_device_change", args=[self.device.pk]))
+        button = self.find_element(By.CSS_SELECTOR, ".webshell-change-action button")
+        self.assertEqual(button.is_enabled(), True)
+        self.assertEqual(button.get_attribute("textContent"), "Open Shell")
+        self.assertEqual(button.get_attribute("type"), "submit")
+        icon = button.find_element(By.CSS_SELECTOR, ".webshell-open-shell-icon")
         self.assertEqual(
             self.web_driver.execute_script(
-                "return getComputedStyle(arguments[0]).backgroundColor;", glyph
+                "return [arguments[0].getBoundingClientRect().width,"
+                " getComputedStyle(arguments[0]).backgroundColor];",
+                icon,
             ),
-            "rgb(119, 119, 119)",
+            [16, "rgb(255, 255, 255)"],
         )
-        ActionChains(self.web_driver).move_to_element(button).perform()
-        self.assertEqual(
-            self.web_driver.execute_script(
-                "return getComputedStyle(arguments[0]).backgroundColor;", glyph
-            ),
-            "rgb(223, 93, 67)",
-        )
-        ActionChains(self.web_driver).move_to_element(
-            self.web_driver.find_element(By.ID, "header")
-        ).perform()
-        self.web_driver.execute_script("arguments[0].focus();", button)
-        self.assertEqual(
-            self.web_driver.execute_script(
-                "return getComputedStyle(arguments[0]).backgroundColor;", glyph
-            ),
-            "rgb(223, 93, 67)",
-        )
-        ip_cell = button.find_element(By.XPATH, "../..")
-        self.assertEqual(ip_cell.tag_name, "td")
-        self.assertIn("field-ip", ip_cell.get_attribute("class"))
-        self.assertIn("192.0.2.1", ip_cell.text)
 
         original_window = self.web_driver.current_window_handle
         self.addCleanup(self._close_shell, original_window)
         button.click()
-        terminal_url = reverse(
-            "admin:config_device_open_terminal", args=[self.device.pk]
-        )
-        self.assertEqual(
-            submit_form.get_attribute("action"),
-            f"{self.live_server_url}{terminal_url}",
-        )
         self._switch_to_new_window({original_window})
         self.wait_for_presence(By.ID, "status", timeout=5)
         console = self.find_element(By.ID, "webshell-console")
         self.assertEqual(console.get_attribute("data-autostart"), "true")
 
-    def test_device_without_connection_hides_list_button_and_explains_disabled_action(
-        self,
-    ):
+    def test_device_without_connection_disables_change_page_button(self):
         DeviceConnection.objects.filter(device=self.device).delete()
-        self.open(reverse("admin:config_device_changelist"))
-        self.assertEqual(
-            self.web_driver.find_elements(
-                By.CSS_SELECTOR, "button.webshell-changelist-button"
-            ),
-            [],
-        )
         self.open(reverse("admin:config_device_change", args=[self.device.pk]))
         action_container = self.find_element(By.CSS_SELECTOR, ".webshell-change-action")
         self.assertEqual(action_container.value_of_css_property("margin-top"), "-2px")
         action = self.find_element(
-            By.CSS_SELECTOR, 'button[aria-label^="Open Web Shell. Add SSH credentials"]'
+            By.CSS_SELECTOR,
+            'button[aria-label^="Open Shell. Add or enable SSH credentials"]',
         )
         self.assertEqual(action.is_enabled(), False)
-        self.assertEqual(action.get_attribute("textContent"), "Open Web Shell")
+        self.assertEqual(action.get_attribute("textContent"), "Open Shell")
+        # The reason is on the list item, because browsers do not show
+        # tooltips for disabled buttons.
         self.assertEqual(
-            action.get_attribute("title"),
-            "Add SSH credentials to this device and enable the connection.",
+            action_container.get_attribute("title"),
+            "Add or enable SSH credentials for this device to open Web Shell.",
         )
         self.assertEqual(
-            action.find_element(By.XPATH, "..").get_attribute("title"),
-            "Add SSH credentials to this device and enable the connection.",
+            action.find_element(
+                By.CSS_SELECTOR, ".webshell-open-shell-icon"
+            ).is_displayed(),
+            True,
+        )
+        # On narrow screens the button spans the full width of its list item,
+        # like the other object-tools actions.
+        original_size = self.web_driver.get_window_size()
+        self.addCleanup(
+            self.web_driver.set_window_size,
+            original_size["width"],
+            original_size["height"],
+        )
+        self.web_driver.set_window_size(375, 800)
+        self.open(reverse("admin:config_device_change", args=[self.device.pk]))
+        action_container = self.find_element(By.CSS_SELECTOR, ".webshell-change-action")
+        action = self.find_element(By.CSS_SELECTOR, ".webshell-change-action button")
+        self.assertAlmostEqual(
+            action.rect["width"], action_container.rect["width"], delta=1
         )

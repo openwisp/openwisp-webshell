@@ -16,7 +16,7 @@ from openwisp_webshell.tests.test_receivers import (
     TestAuthorizationReceivers as BaseTestAuthorizationReceivers,
 )
 from openwisp_webshell.tests.test_selenium import (
-    TestDeviceChangelistWebShellButton as BaseTestDeviceChangelistWebShellButton,
+    TestDeviceChangePageWebShellButton as BaseTestDeviceChangePageWebShellButton,
 )
 from openwisp_webshell.tests.test_selenium import TestWebShell as BaseTestWebShell
 from openwisp_webshell.tests.test_selenium import (
@@ -98,7 +98,7 @@ class TestWebShellEndToEnd(BaseTestWebShellEndToEnd):
     pass
 
 
-class TestDeviceChangelistWebShellButton(BaseTestDeviceChangelistWebShellButton):
+class TestDeviceChangePageWebShellButton(BaseTestDeviceChangePageWebShellButton):
     pass
 
 
@@ -106,4 +106,4 @@ class TestDeviceChangelistWebShellButton(BaseTestDeviceChangelistWebShellButton)
 del BaseTestTerminalAuthorization, BaseTestOrganizationSettingsApi, BaseTestApiUrls
 del BaseTestAuthorizationReceivers, BaseTestEnablement, BaseTestSSHAdapter
 del BaseTestTerminalProtocol, BaseTestWebSocketAuthorization
-del BaseTestWebShell, BaseTestWebShellEndToEnd, BaseTestDeviceChangelistWebShellButton
+del BaseTestWebShell, BaseTestWebShellEndToEnd, BaseTestDeviceChangePageWebShellButton
