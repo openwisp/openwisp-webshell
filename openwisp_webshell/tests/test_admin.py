@@ -774,6 +774,10 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
         site.register(organization_model, OrganizationAdmin)
         with patch("openwisp_webshell.admin.admin.site", site):
             register_organization_inline()
+            self.assertEqual(
+                site._registry[organization_model].inlines,
+                [OrganizationOwnerInline, WebshellSettingsInline],
+            )
             register_organization_inline()
         self.assertEqual(
             site._registry[organization_model].inlines,
