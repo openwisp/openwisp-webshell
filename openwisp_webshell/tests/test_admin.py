@@ -16,11 +16,13 @@ from swapper import load_model
 from openwisp_controller.connection import settings as connection_settings
 from openwisp_controller.connection.commands import ORGANIZATION_ENABLED_COMMANDS
 from openwisp_controller.connection.tests.utils import CreateConnectionsMixin
+from openwisp_users.admin import OrganizationOwnerInline
 from openwisp_webshell import settings as app_settings
 from openwisp_webshell.admin import (
     WebshellDeviceAdminMixin,
     WebshellSettingsInline,
     register_device_admin,
+    register_organization_inline,
 )
 from openwisp_webshell.migrations import (
     assign_settings_permissions_to_groups,
@@ -762,3 +764,18 @@ class TestTerminalAuthorization(CreateConnectionsMixin, TestCase):
                 response,
                 reverse("admin:sample_config_device_change", args=[self.device.pk]),
             )
+
+    def test_webshell_settings_are_appended_without_config_settings_inline(self):
+        class OrganizationAdmin(admin.ModelAdmin):
+            inlines = [OrganizationOwnerInline]
+
+        site = admin.AdminSite(name="webshell-custom-organization")
+        organization_model = type(self.org)
+        site.register(organization_model, OrganizationAdmin)
+        with patch("openwisp_webshell.admin.admin.site", site):
+            register_organization_inline()
+            register_organization_inline()
+        self.assertEqual(
+            site._registry[organization_model].inlines,
+            [OrganizationOwnerInline, WebshellSettingsInline],
+        )
